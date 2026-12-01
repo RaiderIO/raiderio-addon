@@ -1,11 +1,12 @@
 -- Run with Lua 5.1 and 5.4 from the addon root: lua5.1 tests/beacon-dungeon-pvp-events.lua
 -- Loads the real beacon module with stubbed game APIs and checks the type 8 and 9 events it queues.
-local SECRET = {}
+-- Indexing a secret errors in game.
+local SECRET = setmetatable({}, { __index = function() error("indexed a secret value") end })
 local queued, handlers = {}, {}
 local now = 100
 local own, pet = "Player-1-00000001", "Pet-0-1-1-1-1-1"
 local instance = { "World", "none", 0, "", 0, 0, false, 0 }
-local battlefieldWinner, matchWinner, arenaFaction
+local battlefieldWinner, matchWinner, arenaFaction, scoreInfo
 local faction = "Horde"
 
 local function noop() end
@@ -24,7 +25,10 @@ ERR_DUEL_CANCELLED = "Duel cancelled."
 GetInstanceInfo = function() return unpack(instance) end
 GetBattlefieldWinner = function() return battlefieldWinner end
 GetBattlefieldArenaFaction = function() return arenaFaction end
-C_PvP = { GetActiveMatchWinner = function() return matchWinner end }
+C_PvP = {
+    GetActiveMatchWinner = function() return matchWinner end,
+    GetScoreInfoByPlayerGuid = function() return scoreInfo end,
+}
 C_Map = { GetBestMapForUnit = function() return 1460 end }
 local timers = {}
 C_Timer = {
@@ -178,6 +182,20 @@ fire("PVP_MATCH_COMPLETE", 1)
 same(bytes(take(9)[1].payload, 1, 3), { 3, 0x01, 0xe9 }, "the match-complete winner loses for Horde")
 fire("PVP_MATCH_COMPLETE", 1)
 assert(#take(9) == 0, "a repeated completion sends nothing")
+-- The scoreboard names the team when the arena faction is unknown; a secret scoreboard row is not read.
+local function rematch(winner)
+    instance = { "Ashenvale", "none", 0, "", 0, 0, false, 1 }
+    fire("PLAYER_ENTERING_WORLD")
+    instance = { "Warsong Gulch", "pvp", 0, "", 10, 0, false, 489 }
+    fire("PLAYER_ENTERING_WORLD")
+    fire("PVP_MATCH_COMPLETE", winner)
+    return take(9)
+end
+scoreInfo = { faction = 1 }
+same(bytes(rematch(1)[1].payload, 1, 3), { 2, 0x01, 0xe9 }, "the scoreboard team won")
+scoreInfo = SECRET
+same(bytes(rematch(1)[1].payload, 1, 3), { 3, 0x01, 0xe9 }, "a secret scoreboard row falls back to the character faction")
+scoreInfo = nil
 battlefieldWinner = SECRET
 matchWinner = SECRET
 instance = { "Ashenvale", "none", 0, "", 0, 0, false, 1 }

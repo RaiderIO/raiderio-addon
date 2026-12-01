@@ -3412,7 +3412,7 @@ do
         local pvp = type(C_PvP) == "table" and C_PvP or nil
         if team == nil and pvp then
             local score = ReadAPI(pvp.GetScoreInfoByPlayerGuid, ReadAPI(UnitGUID, "player"))
-            team = Team(type(score) == "table" and score.faction)
+            team = Team(not issecretvalue(score) and type(score) == "table" and score.faction)
         end
 
         if team == nil and not IS_RETAIL then
