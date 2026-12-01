@@ -71,7 +71,7 @@ local function journal()
             local values = {}
             for index, heartbeat in ipairs(RaiderIO_Journeys.journals[guid].heartbeats) do
                 local value = heartbeat.context.resting
-                values[index] = value == nil and "-" or value and "inn" or "out"
+                values[index] = value == nil and "-" or value and "resting" or "not"
             end
             return table.concat(values, " ")
         end,
@@ -108,13 +108,14 @@ rested = 2000
 session.advance()
 assert(session.rested() == "57 - - 56 0 - - 150",
     "a sample names rested experience first and when its hundredths of a level change: " .. session.rested())
-assert(session.resting() == "inn - - inn inn - - inn", "each value says whether the character is resting")
+assert(session.resting() == "resting - - resting resting - - resting",
+    "each value says whether the character is resting")
 
--- Leaving the inn changes how fast the pool fills, so the unchanged value is sent again with the new state.
+-- No longer resting changes how fast the pool fills, so the unchanged value is sent again with the new state.
 resting = false
 session.advance()
-assert(session.rested():sub(-7) == "150 150" and session.resting():sub(-7) == "inn out",
-    "leaving the inn resends the value: " .. session.rested() .. " / " .. session.resting())
+assert(session.rested():sub(-7) == "150 150" and session.resting():sub(-11) == "resting not",
+    "a change in resting resends the value: " .. session.rested() .. " / " .. session.resting())
 resting = true
 
 -- A level-up keeps an empty pool empty; the value is sent again so it is read at the new level.
@@ -131,7 +132,7 @@ assert(session.rested():sub(-63) == "0 0 " .. string.rep("- ", 29) .. "0",
 level, rested = 20, 574
 session.logout()
 local context = session.snapshot()
-assert(context.restedExperience == 574 and context.resting == true, "a logout reads the exact pool and the inn")
+assert(context.restedExperience == 574 and context.resting == true, "a logout reads the exact pool and the resting state")
 
 resting = nil
 session = journal()

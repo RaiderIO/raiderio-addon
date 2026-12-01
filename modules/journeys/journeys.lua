@@ -3132,8 +3132,9 @@ function journal.RestedExperience(context)
 end
 
 --- Rested experience for a heartbeat, with whether the character is resting: sent with a session's first sample,
---- then when either, the level or the Well Rested bonus changes. A new level rescales the same hundredths, so the reader needs the value
---- again with that level; entering or leaving an inn changes how fast the pool fills.
+--- when either, the level or the Well Rested bonus changes, and every RESTED_REPEAT_SAMPLES otherwise. A new level
+--- rescales the same hundredths, so the reader needs the value again with that level; a change in resting or in
+--- the bonus changes how fast the pool fills.
 ---@param context JourneyContext
 ---@param sequence number
 ---@return number? units, boolean? resting, number? bonus
@@ -4462,7 +4463,8 @@ end
 journal.ObserveLogoutSnapshot=function()
     if not current or not current.semantic then return end
     local snapshot={scopeId=current.scopeId,context=Context()}
-    -- Rested experience grows offline at a rate set by where the character logged out, so only a logout reads both.
+    -- Rested experience grows offline at a rate set by whether the character logged out resting; a logout reads
+    -- the exact pool, where a heartbeat rounds it.
     local rested,resting=journal.RestedExperience(snapshot.context),Read(IsResting)
     if rested and type(resting)=="boolean" then
         snapshot.context.restedExperience,snapshot.context.resting=rested,resting
