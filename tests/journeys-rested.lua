@@ -1,5 +1,5 @@
 -- Run from modules/journeys with Lua 5.1 and 5.4. Rested experience on Journey heartbeats and logout snapshots.
-local level, experienceMax, rested, resting, failing
+local level, experienceMax, rested, resting, failing, wellRested
 
 local function journal()
     local callbacks, registered = {}, {}
@@ -22,6 +22,12 @@ local function journal()
         return rested
     end
     IsResting = function() return resting end
+    C_Traits = {
+        GetConfigIDByTreeID = function(treeId) return treeId == 1188 and 7 or nil end,
+        GetNodeInfo = function(configId, nodeId)
+            if configId == 7 and nodeId == 110301 then return { activeRank = wellRested or 0 } end
+        end,
+    }
     GetServerTime = function() return now end
     GetTimePreciseSec = function() return now + 0.25 end
     GetBuildInfo = function() return "1.60.1" end
@@ -76,6 +82,10 @@ local function journal()
             return table.concat(values, " ")
         end,
         snapshot = function() return RaiderIO_Journeys.journals[guid].logoutSnapshot.context end,
+        last = function()
+            local heartbeats = RaiderIO_Journeys.journals[guid].heartbeats
+            return heartbeats[#heartbeats].context
+        end,
     }
 end
 
@@ -127,6 +137,21 @@ session = journal()
 session.logout()
 assert(session.snapshot().restedExperience == nil and session.snapshot().resting == nil,
     "an unreadable rest state leaves both out")
+
+-- Three ranks of Well Rested: 12% faster and a 12% larger pool, so the value may pass one and a half levels.
+level, experienceMax, rested, resting, wellRested = 20, 1000, 1650, true, 3
+session = journal()
+assert(session.last().rested == 165 and session.last().restedBonus == 12, "the bonus rides with the value")
+rested = 5000
+session.advance()
+assert(session.last().rested == 168, "and raises the most a heartbeat reports: " .. tostring(session.last().rested))
+-- Spending another point changes how fast the pool fills, so the unchanged value is sent again.
+wellRested = 4
+session.advance()
+assert(session.last().rested == 174 and session.last().restedBonus == 16, "a new rank resends the value")
+session.logout()
+assert(session.snapshot().restedBonus == 16, "a logout carries the bonus too")
+wellRested = nil
 
 -- The level cap has no experience bar to rest.
 level, resting = 60, false

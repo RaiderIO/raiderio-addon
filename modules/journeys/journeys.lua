@@ -20,6 +20,7 @@ local ns = select(2, ...) ---@class ns @The addon namespace.
 ---@field public rested? number
 ---@field public restedExperience? number
 ---@field public resting? boolean
+---@field public restedBonus? number
 ---@field public playedSeconds? number
 ---@field public observedQuestsCompleted? number
 ---@field public observedDeaths? number
@@ -3095,6 +3096,21 @@ end
 journal.RESTED_UNITS_PER_LEVEL, journal.MAX_RESTED_UNITS = 100, 150
 -- An unchanged value is repeated this often, so a reader holding only a session's recent samples still finds one.
 journal.RESTED_REPEAT_SAMPLES = 30
+-- Forever 1.60.1 Trait tables: each rank of the Adventure tree's Well Rested fills the rested pool 4% faster and
+-- raises its cap by 4%.
+journal.WELL_RESTED = { wowforever = { treeId = 1188, nodeId = 110301, ranks = 5, percentPerRank = 4 } }
+
+--- How much faster the rested pool fills and how much larger it is, as a percentage; nil when there is no bonus
+--- or it could not be read.
+---@return number? percent
+function journal.RestedBonus()
+    local perk = current and journal.WELL_RESTED[current.catalog.game]
+    if not perk or type(C_Traits) ~= "table" then return end
+    local configId = Read(C_Traits.GetConfigIDByTreeID, perk.treeId)
+    local node = Number(configId) and Read(C_Traits.GetNodeInfo, configId, perk.nodeId)
+    local rank = type(node) == "table" and node.activeRank
+    if Number(rank) and rank > 0 and rank <= perk.ranks then return rank * perk.percentPerRank end
+end
 
 --- Rested experience below the level cap, where the game reports none as nil; nil here means it could not be read.
 ---@param context JourneyContext
@@ -3111,22 +3127,23 @@ function journal.RestedExperience(context)
 end
 
 --- Rested experience for a heartbeat, with whether the character is resting: sent with a session's first sample,
---- then when either or the level changes. A new level rescales the same hundredths, so the reader needs the value
+--- then when either, the level or the Well Rested bonus changes. A new level rescales the same hundredths, so the reader needs the value
 --- again with that level; entering or leaving an inn changes how fast the pool fills.
 ---@param context JourneyContext
 ---@param sequence number
----@return number? units, boolean? resting
+---@return number? units, boolean? resting, number? bonus
 function journal.HeartbeatRested(context, sequence)
     local rested = journal.RestedExperience(context)
     if not rested then return end
-    local units = math.min(journal.MAX_RESTED_UNITS,
+    local bonus = journal.RestedBonus()
+    local units = math.min(math.floor(journal.MAX_RESTED_UNITS * (100 + (bonus or 0)) / 100),
         math.floor(rested * journal.RESTED_UNITS_PER_LEVEL / context.experienceMax))
     local resting = Read(IsResting)
     if type(resting) ~= "boolean" then resting = nil end
     local sent = current.heartbeatRested
     if not sent or sent.units ~= units or sent.level ~= context.level or sent.resting ~= resting
-        or sequence - sent.sequence >= journal.RESTED_REPEAT_SAMPLES then
-        return units, resting
+        or sent.bonus ~= bonus or sequence - sent.sequence >= journal.RESTED_REPEAT_SAMPLES then
+        return units, resting, bonus
     end
 end
 
@@ -3204,7 +3221,8 @@ function journal.Heartbeat(force)
     local location = ns.ClientBeacon and Read(ns.ClientBeacon.GetJourneyLocation, ns.ClientBeacon)
     local skills, reputation, progress = journal.HeartbeatProgress(context.occurredAt)
     current.heartbeatSequence = (current.heartbeatSequence or 0) + 1
-    sampleContext.rested, sampleContext.resting = journal.HeartbeatRested(sampleContext, current.heartbeatSequence)
+    sampleContext.rested, sampleContext.resting, sampleContext.restedBonus =
+        journal.HeartbeatRested(sampleContext, current.heartbeatSequence)
     local heartbeat = {
         id = current.guid .. ":" .. current.loadNonce .. ":heartbeat:" .. IdentityNumber(current.heartbeatSequence),
         scopeId = current.scopeId, guid = current.guid, catalogRevision = current.catalog.revision,
@@ -3222,7 +3240,7 @@ function journal.Heartbeat(force)
         if sampleContext.rested then
             current.heartbeatRested = {
                 units = sampleContext.rested, level = sampleContext.level, resting = sampleContext.resting,
-                sequence = current.heartbeatSequence,
+                bonus = sampleContext.restedBonus, sequence = current.heartbeatSequence,
             }
         end
         journal.PumpHeartbeats(current)
@@ -4443,6 +4461,7 @@ journal.ObserveLogoutSnapshot=function()
     local rested,resting=journal.RestedExperience(snapshot.context),Read(IsResting)
     if rested and type(resting)=="boolean" then
         snapshot.context.restedExperience,snapshot.context.resting=rested,resting
+        snapshot.context.restedBonus=journal.RestedBonus()
     end
     local active=ns.JourneyErasure and ns.JourneyErasure.Current(RaiderIO_Journeys,ns.CLIENT_CONFIG,ns.CLIENT_JOURNEY_CATALOG)
     if active and active.scopeId==current.scopeId and current.state.ownerEpoch==active.ownerEpoch
