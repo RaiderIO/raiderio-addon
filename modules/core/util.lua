@@ -238,10 +238,12 @@ local function IsOnEnterSafe(frame, onEnter)
     if IsParentedBy(frame, WhoFrame and WhoFrame.ScrollBox) then return true end
     if IsParentedBy(frame, WhoListScrollFrame and WhoListScrollFrame:GetParent()) then return true end
     -- lfgtooltip.lua
-    if LFGListFrame and LFGListFrame.SearchPanel and LFGListFrame.ApplicationViewer then
-        if IsParentedBy(frame, LFGListFrame.SearchPanel.ScrollBox) then return true end
-        if IsParentedBy(frame, LFGListFrame.ApplicationViewer.ScrollBox) then return true end
-    end
+    -- HOTFIX: until this is resolved I commented out the returns that allowed the script handler to run (this prevents spreading taint)
+    -- https://github.com/Vladinator/wow-addon-libdropdownextension/issues/3
+    -- if LFGListFrame and LFGListFrame.SearchPanel and LFGListFrame.ApplicationViewer then
+    --     if IsParentedBy(frame, LFGListFrame.SearchPanel.ScrollBox) then return true end
+    --     if IsParentedBy(frame, LFGListFrame.ApplicationViewer.ScrollBox) then return true end
+    -- end
     -- guildtooltip.lua
     if IsParentedBy(frame, GuildRosterContainer) then return true end
     if IsParentedBy(frame, GuildListScrollFrame and GuildListScrollFrame:GetParent()) then return true end

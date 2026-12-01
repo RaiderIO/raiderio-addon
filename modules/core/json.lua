@@ -268,7 +268,8 @@ local function UpdateButtonVisibility()
     exportButton:SetShown(CanShowButton())
 end
 
-local function UpdateCopyDialog()
+---@param event? WowEvent
+local function UpdateCopyDialog(event)
     local canShow = CanShowButton()
     exportButton:SetShown(canShow)
     if not canShow then
@@ -280,14 +281,11 @@ local function UpdateCopyDialog()
         return false
     end
     local editBox = StaticPopupUtil:GetWideEditBox(frame)
-    -- frame:SetWidth(420)
     editBox:SetText(canShow and GetJSON() or "")
-    editBox:SetFocus()
+    if event == nil or editBox:HasFocus() then
+        editBox:SetFocus()
+    end
     editBox:HighlightText()
-    -- local button = StaticPopupUtil:GetButton(frame, 2)
-    -- button:ClearAllPoints()
-    -- button:SetWidth(200)
-    -- button:SetPoint("CENTER", editBox, "CENTER", 0, -30)
     return true
 end
 
