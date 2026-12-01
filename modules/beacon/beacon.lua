@@ -64,6 +64,8 @@ do
         RAID_ENCOUNTER = 5,
         MYTHIC_PLUS_RUN = 6,
         DATA = 7,
+        DUNGEON_ENCOUNTER = 8,
+        PVP = 9,
     }
 
     local EVENT_TYPE_NAMES = {}
@@ -3357,6 +3359,98 @@ do
         Enqueue(EVENT_TYPE.CURRENT_PLAYER_LEVELED_UP, nil, UnsignedInteger(level, MAX_CHARACTER_LEVEL))
     end
 
+    -- PVP (type 9) kinds. Reads only; a secret value drops the event instead of being compared.
+    local PVP_KILL, PVP_BATTLEGROUND_WON, PVP_BATTLEGROUND_LOST = 1, 2, 3
+    local liveBattleground ---@type number? the battleground map this load saw without a winner
+
+    ---@return string? instanceType, number instanceMapID
+    local function ReadInstance()
+        local _, instanceType, _, _, _, _, _, instanceMapID = ReadAPI(GetInstanceInfo)
+        if issecretvalue(instanceType) or type(instanceType) ~= "string" then
+            return nil, 0
+        end
+        return instanceType, UnsignedInteger(instanceMapID, MAX_UINT16)
+    end
+
+    local function PlainString(value)
+        return not issecretvalue(value) and type(value) == "string" and value or nil
+    end
+
+    local function Team(value)
+        return not issecretvalue(value) and (value == 0 or value == 1) and value or nil
+    end
+
+    local function EmitPvp(kind, map)
+        return Enqueue(EVENT_TYPE.PVP, string.char(kind) .. U16(map))
+    end
+
+    -- A killing blow by this player or their pet on another player. A duel to the death is not PvP here, while it runs,
+    -- finishes or ends in a death, nor in the quiet window after its result, when its late events still arrive.
+    local function OnPartyKill(_, attackerGUID, victimGUID)
+        local attacker, victim = PlainString(attackerGUID), PlainString(victimGUID)
+        local own = PlainString(ReadAPI(UnitGUID, "player"))
+        local now = GetTime()
+        local duelQuiet = lastDuelEndAt and now - lastDuelEndAt <= DUEL_SECONDS.QUIET
+        -- An unanswered request can linger until EXPIRE; past REQUEST_LIMIT it no longer hides a kill.
+        local dueling = duel and (duel.state ~= "PENDING" or now - duel.requestAt <= DUEL_SECONDS.REQUEST_LIMIT)
+        if dueling or finishing or dying or duelQuiet or not attacker or not victim or not own or victim == own
+            or not victim:find("^Player%-") then
+            return
+        end
+
+        if attacker ~= own and attacker ~= PlainString(ReadAPI(UnitGUID, "pet")) then
+            return
+        end
+
+        local instanceType, map = ReadInstance()
+        EmitPvp(PVP_KILL, (instanceType == "pvp" or instanceType == "arena") and map or 0)
+    end
+
+    -- The player's team, 0 Horde or 1 Alliance. Retail's mercenary mode can differ from character faction.
+    local function BattlegroundTeam()
+        local team = Team(ReadAPI(GetBattlefieldArenaFaction))
+        local pvp = type(C_PvP) == "table" and C_PvP or nil
+        if team == nil and pvp then
+            local score = ReadAPI(pvp.GetScoreInfoByPlayerGuid, ReadAPI(UnitGUID, "player"))
+            team = Team(type(score) == "table" and score.faction)
+        end
+
+        if team == nil and not IS_RETAIL then
+            local faction = PlainString(ReadAPI(UnitFactionGroup, "player"))
+            team = faction == "Horde" and 0 or faction == "Alliance" and 1 or nil
+        end
+
+        return team
+    end
+
+    -- A battleground result, once per match this load saw unfinished, so a /reload after the end sends nothing.
+    local function OnBattlefieldUpdate(event, completedWinner)
+        local instanceType, map = ReadInstance()
+        if instanceType ~= "pvp" or map == 0 then
+            liveBattleground = nil
+            return
+        end
+
+        local winner = event == "PVP_MATCH_COMPLETE" and Team(completedWinner) or nil
+        winner = winner or Team(ReadAPI(GetBattlefieldWinner))
+        if winner == nil and type(C_PvP) == "table" then
+            winner = Team(ReadAPI(C_PvP.GetActiveMatchWinner))
+        end
+
+        if winner == nil then
+            liveBattleground = map
+            return
+        end
+
+        local team = BattlegroundTeam()
+        if liveBattleground ~= map or team == nil then
+            return
+        end
+
+        liveBattleground = nil
+        EmitPvp(team == winner and PVP_BATTLEGROUND_WON or PVP_BATTLEGROUND_LOST, map)
+    end
+
     local lifecycle = (function()
         local RAID_START, RAID_KILL, RAID_WIPE, RAID_INTERRUPTED = 0, 1, 2, 3
         local RUN_START, RUN_COMPLETED, RUN_RESET, RUN_ABANDONED = 0, 1, 2, 3
@@ -3567,6 +3661,16 @@ do
                 }
                 if EmitRaid(activity, RAID_START) then
                     raid = activity
+                end
+            elseif not issecretvalue(instanceType) and instanceType == "party" then
+                -- Dungeon bosses send only their kill, in the raid kill's layout.
+                if not issecretvalue(success) and success == 1 and id > 0 and map > 0 then
+                    local payload = U16(0)
+                        .. string.char(RAID_KILL)
+                        .. U16(id)
+                        .. U16(map)
+                        .. string.char(difficulty, 0, UnsignedInteger(groupSize, MAX_GROUP_SIZE), 0)
+                    Enqueue(EVENT_TYPE.DUNGEON_ENCOUNTER, payload)
                 end
             elseif not raid
                 and not issecretvalue(success)
@@ -3817,6 +3921,14 @@ do
         callback:RegisterEvent(OnPlayerDead, "PLAYER_DEAD")
         callback:RegisterEvent(OnPlayerLevelUp, "PLAYER_LEVEL_UP")
         callback:RegisterEvent(OnEncounter, "ENCOUNTER_START", "ENCOUNTER_END")
+        callback:RegisterEvent(OnPartyKill, "PARTY_KILL")
+        callback:RegisterEvent(
+            OnBattlefieldUpdate,
+            "PLAYER_ENTERING_WORLD",
+            "UPDATE_BATTLEFIELD_STATUS",
+            "UPDATE_BATTLEFIELD_SCORE",
+            "PVP_MATCH_COMPLETE"
+        )
         if IS_RETAIL and type(C_ChallengeMode) == "table" then
             callback:RegisterEvent(OnChallengeCompleted, "CHALLENGE_MODE_COMPLETED")
             callback:RegisterEvent(lifecycle.Challenge, "CHALLENGE_MODE_START", "CHALLENGE_MODE_RESET")
@@ -3851,6 +3963,8 @@ do
         callback:UnregisterCallback(OnPlayerDead)
         callback:UnregisterCallback(OnPlayerLevelUp)
         callback:UnregisterCallback(OnEncounter)
+        callback:UnregisterCallback(OnPartyKill)
+        callback:UnregisterCallback(OnBattlefieldUpdate)
         callback:UnregisterCallback(OnChallengeCompleted)
         callback:UnregisterCallback(lifecycle.Challenge)
         callback:UnregisterCallback(lifecycle.Abandon)
