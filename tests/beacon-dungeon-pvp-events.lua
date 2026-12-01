@@ -29,7 +29,8 @@ C_PvP = {
     GetActiveMatchWinner = function() return matchWinner end,
     GetScoreInfoByPlayerGuid = function() return scoreInfo end,
 }
-C_Map = { GetBestMapForUnit = function() return 1460 end }
+local zone = 1460
+C_Map = { GetBestMapForUnit = function() return zone end }
 local timers = {}
 C_Timer = {
     After = function(_, fn) table.insert(timers, fn) end,
@@ -113,20 +114,31 @@ assert(#take(8) == 0, "a wipe or secret result sends nothing")
 
 -- Killing blows: own or pet on a player; never a creature, a secret, or during a duel.
 instance = { "Barrens", "none", 0, "", 0, 0, false, 1 }
-fire("PARTY_KILL", own, "Player-2-00000002")
-fire("PARTY_KILL", pet, "Player-2-00000003")
+zone = 1413
 fire("PARTY_KILL", own, "Creature-0-1-1-1-1-1")
 fire("PARTY_KILL", "Player-1-00000009", "Player-2-00000004")
 fire("PARTY_KILL", SECRET, "Player-2-00000005")
 fire("PARTY_KILL", own, SECRET)
+assert(#take(9) == 0, "no beacon for a creature, another player's kill, or a secret")
+fire("PARTY_KILL", own, "Player-2-00000002")
 local kills = take(9)
-assert(#kills == 2, "own and pet killing blows on players")
+assert(#kills == 1, "own killing blow on a player")
 same(bytes(kills[1].payload, 1, 3), { 1, 0, 0 }, "outdoor kill has no instance map")
+-- One kill beacon per zone per load: a burst cannot fill the event queue.
+for index = 1, 12 do
+    fire("PARTY_KILL", own, "Player-2-1000000" .. index)
+end
+assert(#take(9) == 0, "later killing blows in a zone that already sent one send nothing")
+zone = 1414
+fire("PARTY_KILL", pet, "Player-2-00000003")
+assert(#take(9) == 1, "a pet's killing blow in a new zone sends one")
 instance = { "Warsong Gulch", "pvp", 0, "", 10, 0, false, 489 }
+zone = 1460
 fire("PARTY_KILL", own, "Player-2-00000002")
 same(bytes(take(9)[1].payload, 1, 3), { 1, 0x01, 0xe9 }, "battleground kill names its map")
 
 -- A duel to the death can report its killing blow after DUEL_FINISHED, while the duel is still finishing.
+zone = 1500
 timers = {}
 fire("DUEL_FINISHED")
 fire("PARTY_KILL", own, "Player-2-00000006")
@@ -142,6 +154,7 @@ fire("PARTY_KILL", own, "Player-2-00000007")
 assert(#take(9) == 1, "a killing blow after the duel window is a PvP kill")
 
 -- A duel's result opens a quiet window for its late events; a killing blow inside it is still the duel's.
+zone = 1501
 fire("DUEL_FINISHED")
 fire("CHAT_MSG_SYSTEM", "Me has defeated Rival in a duel")
 assert(#take(4) == 1, "the result line ends the duel")
@@ -153,6 +166,7 @@ fire("PARTY_KILL", own, "Player-2-00000008")
 assert(#take(9) == 1, "a killing blow after the quiet window is a PvP kill")
 
 -- An unanswered duel request hides kills only while the request can still be accepted.
+zone = 1502
 fire("DUEL_REQUESTED", "Rival")
 fire("PARTY_KILL", own, "Player-2-00000009")
 assert(#take(9) == 0, "a killing blow during a duel request is not a PvP kill")

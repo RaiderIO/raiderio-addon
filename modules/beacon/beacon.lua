@@ -3362,6 +3362,9 @@ do
     -- PVP (type 9) kinds. Reads only; a secret value drops the event instead of being compared.
     local PVP_KILL, PVP_BATTLEGROUND_WON, PVP_BATTLEGROUND_LOST = 1, 2, 3
     local liveBattleground ---@type number? the battleground map this load saw without a winner
+    -- The app keeps only a character's first player kill in each zone, so one kill beacon per zone per load is enough;
+    -- a burst of killing blows then cannot fill the shared event queue ahead of a death or raid event.
+    local sentKillZones = {} ---@type table<number, true>
 
     ---@return string? instanceType, number instanceMapID
     local function ReadInstance()
@@ -3402,8 +3405,15 @@ do
             return
         end
 
+        local zone = CurrentMapID()
+        if sentKillZones[zone] then
+            return
+        end
+
         local instanceType, map = ReadInstance()
-        EmitPvp(PVP_KILL, (instanceType == "pvp" or instanceType == "arena") and map or 0)
+        if EmitPvp(PVP_KILL, (instanceType == "pvp" or instanceType == "arena") and map or 0) then
+            sentKillZones[zone] = true
+        end
     end
 
     -- The player's team, 0 Horde or 1 Alliance. Retail's mercenary mode can differ from character faction.
