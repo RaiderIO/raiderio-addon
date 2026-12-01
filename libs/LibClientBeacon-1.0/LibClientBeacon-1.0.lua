@@ -6,7 +6,7 @@ local ns = select(2, ...) ---@class ns @The addon namespace.
 local safety = type(ns) == "table" and ns.Safety or nil
 local C_Timer = safety and safety.Timers("beacon") or C_Timer
 
-local MAJOR, MINOR = "LibClientBeacon-1.0", 7 -- keep PacketTransport.lua in sync
+local MAJOR, MINOR = "LibClientBeacon-1.0", 8 -- keep PacketTransport.lua in sync
 ---@class LibClientBeaconLibrary
 ---@field Protocol number
 ---@field owner? table
@@ -67,7 +67,7 @@ local function CreateTransport(options)
     local INSET_PIXELS = 27
     local SHOW_SECONDS = 0.25
     local GAP_SECONDS = 0.1
-    local MAX_QUEUED = 8
+    local MAX_QUEUED = 32
     local MAX_TYPE = 255
     local MAX_SEQUENCE = 255
     local MAX_MAP = 65535

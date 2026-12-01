@@ -285,4 +285,12 @@ Record()
 assert(frames[1].point == "BOTTOMRIGHT" and frames[1].x == 0 and frames[1].y == 0)
 Drain()
 
+-- A burst of event beacons: 32 urgent events can wait at once, and only the next one is refused.
+for index = 1, 32 do
+    assert(transport.QueueMessage({ bytes = "burst" .. index, cycles = 1, urgent = true, priority = -1 }), "event " .. index .. " refused")
+end
+local overflowAccepted, overflowReason = transport.QueueMessage({ bytes = "overflow", cycles = 1, urgent = true, priority = -1 })
+assert(overflowAccepted == false and overflowReason == "transport queue full", "the 33rd waiting event is refused")
+transport.Reset()
+
 print("packet-transport-definition: ok")
