@@ -1,0 +1,121 @@
+-- Run from modules/journeys with Lua 5.1 and 5.4. Rested experience on Journey heartbeats and logout snapshots.
+local level, experienceMax, rested, resting, failing
+
+local function journal()
+    local callbacks, registered = {}, {}
+    local now = 1792000000
+    local guid = "Player-123-00000001"
+    CreateFrame = function() return {
+        RegisterEvent = function(_, event) registered[event] = true end,
+        UnregisterAllEvents = function() registered = {} end,
+        SetScript = function(_, name, fn) callbacks[name] = fn end
+    } end
+    UnitGUID = function() return guid end
+    UnitClass = function() return "Warrior", "WARRIOR", 1 end
+    UnitRace = function() return "Orc", "ORC", 2 end
+    UnitName = function() return "Traveler", "Doomhowl" end
+    UnitLevel = function() return level end
+    UnitXP = function() return 0 end
+    UnitXPMax = function() return experienceMax end
+    GetXPExhaustion = function()
+        if failing then error("broken") end
+        return rested
+    end
+    IsResting = function() return resting end
+    GetServerTime = function() return now end
+    GetTimePreciseSec = function() return now + 0.25 end
+    GetBuildInfo = function() return "1.60.1" end
+    C_Map = { GetBestMapForUnit = function() return 1411 end }
+    C_GameRules = { IsHardcoreActive = function() return false end }
+    IsPlayerInWorld = function() return true end
+    GetInstanceInfo = function() return "Outdoors", "none", 0, "", 0, false, false, 0 end
+    RequestTimePlayed = function() end
+    local ns = {
+        CLIENT_CONFIG = {
+            enableJourneyMetadata = true, enableClientBeacon = true, enableJourneys = true,
+            enableJourneyHeartbeats = true,
+            beaconConfigMarker = 4660, journeyMetadataScope = { id = "12345678-1234-1234-1234-123456789abc" },
+            journeyObservationProtocol = 2, journeySourceInstallId = "source-install",
+        },
+        CLIENT_JOURNEY_CATALOG = {
+            format = 3, revision = 5, levelCap = 60, game = "wowforever", clientVersions = { "1.60.1" },
+            observationProtocol = 2, loadingScreenProtocol = 1,
+            rules = {
+                { key = "journal-started", source = "journal_started", values = { 0 }, kind = "started", once = "rule" },
+            },
+        },
+        ClientBeacon = { Protocol = 8, QueueMessage = function() return true end },
+    }
+    RaiderIO_Journeys, RaiderIO_JourneyExport = nil, nil
+    assert(loadfile("journeys.lua"))("RaiderIO", ns)
+    local function event(name, ...)
+        assert(registered[name], "unregistered " .. name)
+        callbacks.OnEvent(nil, name, ...)
+    end
+    event("PLAYER_LOGIN")
+    event("TIME_PLAYED_MSG", 4)
+    event("PLAYER_ENTERING_WORLD", true, false)
+    event("LOADING_SCREEN_DISABLED")
+    callbacks.OnUpdate(nil, 0.01)
+    return {
+        advance = function() now = now + 61; callbacks.OnUpdate(nil, 61) end,
+        logout = function() event("PLAYER_LOGOUT") end,
+        rested = function()
+            local values = {}
+            for index, heartbeat in ipairs(RaiderIO_Journeys.journals[guid].heartbeats) do
+                values[index] = heartbeat.context.rested or "-"
+            end
+            return table.concat(values, " ")
+        end,
+        snapshot = function() return RaiderIO_Journeys.journals[guid].logoutSnapshot.context end,
+    }
+end
+
+level, experienceMax, rested, resting = 20, 1000, 574, true
+local session = journal()
+session.advance()
+rested = 579
+session.advance()
+rested = 560
+session.advance()
+-- The game reports an empty pool as nil.
+rested = nil
+session.advance()
+failing = true
+session.advance()
+failing = nil
+session.advance()
+rested = 2000
+session.advance()
+assert(session.rested() == "57 - - 56 0 - - 150",
+    "a sample names rested experience first and when its hundredths of a level change: " .. session.rested())
+
+-- A level-up keeps an empty pool empty; the value is sent again so it is read at the new level.
+rested, level = nil, 21
+session.advance()
+assert(session.rested():sub(-5) == "150 0", "an empty pool is named again: " .. session.rested())
+level = 22
+session.advance()
+-- An unchanged value is repeated every 30 samples.
+for _ = 1, 30 do session.advance() end
+assert(session.rested():sub(-63) == "0 0 " .. string.rep("- ", 29) .. "0",
+    "each level-up and a long quiet stretch resend the value: " .. session.rested())
+
+level, rested = 20, 574
+session.logout()
+local context = session.snapshot()
+assert(context.restedExperience == 574 and context.resting == true, "a logout reads the exact pool and the inn")
+
+resting = nil
+session = journal()
+session.logout()
+assert(session.snapshot().restedExperience == nil and session.snapshot().resting == nil,
+    "an unreadable rest state leaves both out")
+
+-- The level cap has no experience bar to rest.
+level, resting = 60, false
+session = journal()
+session.logout()
+assert(session.rested() == "-" and session.snapshot().restedExperience == nil, "nothing is read at the level cap")
+
+print("Journey rested experience: heartbeat changes, empty and failed reads, logout snapshot and level cap passed")

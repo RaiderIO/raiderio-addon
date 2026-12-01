@@ -17,6 +17,9 @@ local ns = select(2, ...) ---@class ns @The addon namespace.
 ---@field public goldCopper? number
 ---@field public experience? number
 ---@field public experienceMax? number
+---@field public rested? number
+---@field public restedExperience? number
+---@field public resting? boolean
 ---@field public playedSeconds? number
 ---@field public observedQuestsCompleted? number
 ---@field public observedDeaths? number
@@ -3088,6 +3091,42 @@ function journal.ProgressEnabled()
     return type(config) == "table" and config.journeyProgressProtocol == 1
 end
 
+-- The cap is one and a half levels, and a heartbeat counts rested experience in hundredths of a level.
+journal.RESTED_UNITS_PER_LEVEL, journal.MAX_RESTED_UNITS = 100, 150
+-- An unchanged value is repeated this often, so a reader holding only a session's recent samples still finds one.
+journal.RESTED_REPEAT_SAMPLES = 30
+
+--- Rested experience below the level cap, where the game reports none as nil; nil here means it could not be read.
+---@param context JourneyContext
+---@return number? experience
+function journal.RestedExperience(context)
+    if not current or not Number(context.level) or context.level >= current.catalog.levelCap
+        or not Number(context.experienceMax) or context.experienceMax <= 0 or type(GetXPExhaustion) ~= "function" then
+        return
+    end
+    local ok, rested = pcall(GetXPExhaustion)
+    if not ok or not Known(rested) then return end
+    if rested == nil then return 0 end
+    if Number(rested) then return rested end
+end
+
+--- Rested experience for a heartbeat: sent with a session's first sample, then when it or the level changes. A new
+--- level rescales the same hundredths, so the reader needs the value again with that level.
+---@param context JourneyContext
+---@param sequence number
+---@return number? units
+function journal.HeartbeatRested(context, sequence)
+    local rested = journal.RestedExperience(context)
+    if not rested then return end
+    local units = math.min(journal.MAX_RESTED_UNITS,
+        math.floor(rested * journal.RESTED_UNITS_PER_LEVEL / context.experienceMax))
+    local sent = current.heartbeatRested
+    if not sent or sent.units ~= units or sent.level ~= context.level
+        or sequence - sent.sequence >= journal.RESTED_REPEAT_SAMPLES then
+        return units
+    end
+end
+
 --- The changes since this session's last sample, or a saved one that a reload or quick relog continues.
 ---@param at number
 ---@return table[]? skills, table[]? reputation, table? baseline
@@ -3162,6 +3201,7 @@ function journal.Heartbeat(force)
     local location = ns.ClientBeacon and Read(ns.ClientBeacon.GetJourneyLocation, ns.ClientBeacon)
     local skills, reputation, progress = journal.HeartbeatProgress(context.occurredAt)
     current.heartbeatSequence = (current.heartbeatSequence or 0) + 1
+    sampleContext.rested = journal.HeartbeatRested(sampleContext, current.heartbeatSequence)
     local heartbeat = {
         id = current.guid .. ":" .. current.loadNonce .. ":heartbeat:" .. IdentityNumber(current.heartbeatSequence),
         scopeId = current.scopeId, guid = current.guid, catalogRevision = current.catalog.revision,
@@ -3176,6 +3216,11 @@ function journal.Heartbeat(force)
         current.heartbeatGap = nil
         -- The baseline moves only with a recorded sample, so an unrecorded change goes in the next one.
         if progress then current.progress, current.state.progress = progress, progress end
+        if sampleContext.rested then
+            current.heartbeatRested = {
+                units = sampleContext.rested, level = sampleContext.level, sequence = current.heartbeatSequence,
+            }
+        end
         journal.PumpHeartbeats(current)
         -- Only a new sample delivers, never a backlog drain: zone time stays current between milestones.
         journal.DeliverObservations(current)
@@ -4390,6 +4435,11 @@ end
 journal.ObserveLogoutSnapshot=function()
     if not current or not current.semantic then return end
     local snapshot={scopeId=current.scopeId,context=Context()}
+    -- Rested experience grows offline at a rate set by where the character logged out, so only a logout reads both.
+    local rested,resting=journal.RestedExperience(snapshot.context),Read(IsResting)
+    if rested and type(resting)=="boolean" then
+        snapshot.context.restedExperience,snapshot.context.resting=rested,resting
+    end
     local active=ns.JourneyErasure and ns.JourneyErasure.Current(RaiderIO_Journeys,ns.CLIENT_CONFIG,ns.CLIENT_JOURNEY_CATALOG)
     if active and active.scopeId==current.scopeId and current.state.ownerEpoch==active.ownerEpoch
         and type(current.saved.source)=="table" and current.saved.source.installId==active.installId then
