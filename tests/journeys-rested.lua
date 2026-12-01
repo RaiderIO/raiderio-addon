@@ -60,6 +60,14 @@ local function journal()
     return {
         advance = function() now = now + 61; callbacks.OnUpdate(nil, 61) end,
         logout = function() event("PLAYER_LOGOUT") end,
+        resting = function()
+            local values = {}
+            for index, heartbeat in ipairs(RaiderIO_Journeys.journals[guid].heartbeats) do
+                local value = heartbeat.context.resting
+                values[index] = value == nil and "-" or value and "inn" or "out"
+            end
+            return table.concat(values, " ")
+        end,
         rested = function()
             local values = {}
             for index, heartbeat in ipairs(RaiderIO_Journeys.journals[guid].heartbeats) do
@@ -89,11 +97,19 @@ rested = 2000
 session.advance()
 assert(session.rested() == "57 - - 56 0 - - 150",
     "a sample names rested experience first and when its hundredths of a level change: " .. session.rested())
+assert(session.resting() == "inn - - inn inn - - inn", "each value says whether the character is resting")
+
+-- Leaving the inn changes how fast the pool fills, so the unchanged value is sent again with the new state.
+resting = false
+session.advance()
+assert(session.rested():sub(-7) == "150 150" and session.resting():sub(-7) == "inn out",
+    "leaving the inn resends the value: " .. session.rested() .. " / " .. session.resting())
+resting = true
 
 -- A level-up keeps an empty pool empty; the value is sent again so it is read at the new level.
 rested, level = nil, 21
 session.advance()
-assert(session.rested():sub(-5) == "150 0", "an empty pool is named again: " .. session.rested())
+assert(session.rested():sub(-9) == "150 150 0", "an empty pool is named again: " .. session.rested())
 level = 22
 session.advance()
 -- An unchanged value is repeated every 30 samples.

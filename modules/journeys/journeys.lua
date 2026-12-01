@@ -3110,20 +3110,23 @@ function journal.RestedExperience(context)
     if Number(rested) then return rested end
 end
 
---- Rested experience for a heartbeat: sent with a session's first sample, then when it or the level changes. A new
---- level rescales the same hundredths, so the reader needs the value again with that level.
+--- Rested experience for a heartbeat, with whether the character is resting: sent with a session's first sample,
+--- then when either or the level changes. A new level rescales the same hundredths, so the reader needs the value
+--- again with that level; entering or leaving an inn changes how fast the pool fills.
 ---@param context JourneyContext
 ---@param sequence number
----@return number? units
+---@return number? units, boolean? resting
 function journal.HeartbeatRested(context, sequence)
     local rested = journal.RestedExperience(context)
     if not rested then return end
     local units = math.min(journal.MAX_RESTED_UNITS,
         math.floor(rested * journal.RESTED_UNITS_PER_LEVEL / context.experienceMax))
+    local resting = Read(IsResting)
+    if type(resting) ~= "boolean" then resting = nil end
     local sent = current.heartbeatRested
-    if not sent or sent.units ~= units or sent.level ~= context.level
+    if not sent or sent.units ~= units or sent.level ~= context.level or sent.resting ~= resting
         or sequence - sent.sequence >= journal.RESTED_REPEAT_SAMPLES then
-        return units
+        return units, resting
     end
 end
 
@@ -3201,7 +3204,7 @@ function journal.Heartbeat(force)
     local location = ns.ClientBeacon and Read(ns.ClientBeacon.GetJourneyLocation, ns.ClientBeacon)
     local skills, reputation, progress = journal.HeartbeatProgress(context.occurredAt)
     current.heartbeatSequence = (current.heartbeatSequence or 0) + 1
-    sampleContext.rested = journal.HeartbeatRested(sampleContext, current.heartbeatSequence)
+    sampleContext.rested, sampleContext.resting = journal.HeartbeatRested(sampleContext, current.heartbeatSequence)
     local heartbeat = {
         id = current.guid .. ":" .. current.loadNonce .. ":heartbeat:" .. IdentityNumber(current.heartbeatSequence),
         scopeId = current.scopeId, guid = current.guid, catalogRevision = current.catalog.revision,
@@ -3218,7 +3221,8 @@ function journal.Heartbeat(force)
         if progress then current.progress, current.state.progress = progress, progress end
         if sampleContext.rested then
             current.heartbeatRested = {
-                units = sampleContext.rested, level = sampleContext.level, sequence = current.heartbeatSequence,
+                units = sampleContext.rested, level = sampleContext.level, resting = sampleContext.resting,
+                sequence = current.heartbeatSequence,
             }
         end
         journal.PumpHeartbeats(current)
