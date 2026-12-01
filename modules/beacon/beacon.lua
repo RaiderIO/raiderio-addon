@@ -3985,6 +3985,7 @@ do
         lifecycle.Reset()
         ResetQueue()
         ResetDuel()
+        sentKillZones = {} -- the reset may have dropped a kill that was still waiting
     end
 
     --- Queues a test beacon even while disabled.

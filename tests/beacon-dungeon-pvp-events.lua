@@ -8,6 +8,7 @@ local own, pet = "Player-1-00000001", "Pet-0-1-1-1-1-1"
 local instance = { "World", "none", 0, "", 0, 0, false, 0 }
 local battlefieldWinner, matchWinner, arenaFaction, scoreInfo
 local faction = "Horde"
+local refuse = false
 
 local function noop() end
 local stub = setmetatable({}, { __index = function() return noop end, __call = function(self) return self end })
@@ -64,7 +65,13 @@ LibStub = function()
     return {
         Acquire = function()
             return setmetatable({
-                QueueEvent = function(event) table.insert(queued, event); return true end,
+                QueueEvent = function(event)
+                    if refuse then
+                        return false, "transport queue full"
+                    end
+                    table.insert(queued, event)
+                    return true
+                end,
             }, { __index = function() return noop end })
         end,
     }
@@ -175,6 +182,19 @@ fire("PARTY_KILL", own, "Player-2-00000009")
 assert(#take(9) == 1, "a request left unanswered no longer hides a PvP kill")
 fire("CHAT_MSG_SYSTEM", "Duel cancelled.")
 take(4)
+
+-- A refused kill beacon leaves its zone open; a disable drops waiting beacons, so it reopens every zone.
+zone = 1503
+refuse = true
+fire("PARTY_KILL", own, "Player-2-00000010")
+refuse = false
+fire("PARTY_KILL", own, "Player-2-00000010")
+assert(#take(9) == 1, "a killing blow after a refused one in the same zone is sent")
+beacon:OnDisable()
+handlers = {}
+assert(pcall(beacon.OnEnable, beacon))
+fire("PARTY_KILL", own, "Player-2-00000010")
+assert(#take(9) == 1, "a killing blow after the beacon was disabled and enabled again is sent")
 
 -- A battleground result once per match seen unfinished; a reload after the end sends nothing.
 battlefieldWinner = nil
