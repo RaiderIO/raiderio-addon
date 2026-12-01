@@ -270,10 +270,10 @@ function owner.Sample(baseline, at, aliases)
         for tier, base in pairs(seen) do
             -- A tier line first seen (or under a new base) can lift its base line past the base's own rank: that is
             -- a baseline, not a gain. It counts as learned only once its base was readable to re-baseline.
-            local storable = learned[tier] ~= nil or Count(updated.tiers) < MAX_SKILLS
-            if learned[tier] ~= base and storable and (ranks[base] ~= nil or updated.skills[base] == nil) then
+            if learned[tier] ~= base and (ranks[base] ~= nil or updated.skills[base] == nil) then
                 if ranks[base] ~= nil and updated.skills[base] ~= nil then updated.skills[base] = ranks[base] end
-                updated.tiers[tier] = base
+                -- Past the cap the pair is not kept, so its tier line is first seen, and a baseline, every time.
+                if learned[tier] ~= nil or Count(updated.tiers) < MAX_SKILLS then updated.tiers[tier] = base end
             end
         end
         skills = Diff(updated.skills, ranks, unseenSkills, owner.MAX_SKILLS_PER_SAMPLE, true)

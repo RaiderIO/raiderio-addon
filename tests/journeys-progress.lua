@@ -311,6 +311,23 @@ skills[2] = scanTier
 s = progress.Sample(baseline, 220)
 assert(s == nil, "the tier line seen again is a baseline")
 
+-- With the tier pairs full, a tier line seen is still a baseline each time, never a gain.
+skills = { { id = 186, rank = 1, category = 11 }, { id = 2946, rank = 60, category = 11, parent = 186 } }
+collapsed = { [2946] = true }
+install(false)
+_, _, baseline = progress.Sample(nil, 100)
+for id = 10000, 10255 do baseline.tiers[id] = 9999 end
+local readByIdFull = C_SkillInfo.GetSkillLineInfoByID
+C_SkillInfo.GetSkillLineInfoByID = function(id) if id >= 9999 then error("unreadable") end return readByIdFull(id) end
+collapsed = {}
+s, _, baseline = progress.Sample(baseline, 160)
+assert(s == nil and baseline.tiers[2946] == nil, "a tier line past the cap is a baseline, not stored")
+collapsed = { [2946] = true }
+_, _, baseline = progress.Sample(baseline, 220)
+collapsed = {}
+assert(progress.Sample(baseline, 280) == nil, "seeing it again is still no gain")
+C_SkillInfo.GetSkillLineInfoByID = readByIdFull
+
 -- A tier line at rank 0 is not learned.
 skills = { { id = 186, rank = 50, category = 11 }, { id = 2946, rank = 0, category = 11 } }
 install(false)
