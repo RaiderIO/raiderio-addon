@@ -32,7 +32,7 @@ local function Read(fn, ...)
 end
 
 local function Integer(value, min, max)
-    return type(value) == "number" and value == math.floor(value) and value >= min and value <= max
+    return Known(value) and type(value) == "number" and value == math.floor(value) and value >= min and value <= max
 end
 
 local function Count(values)
@@ -53,36 +53,40 @@ local function ReadSkills(aliases, known)
         for index = 1, count do
             local info = Read(api.GetSkillLineInfo, index)
             if type(info) ~= "table" then return end
+            if not Known(info.isHeader) then return end
             if not info.isHeader and Integer(info.skillID, 1, 2147483647) and Integer(info.rank, 0, MAX_SKILL_RANK) then
                 ranks[info.skillID] = info.rank
             end
         end
         -- A collapsed header hides its lines from the index scan; read the ones already known by ID, and every tier
-        -- line, whose rank its base line may report.
+        -- line and its base line, which report one rank together.
         local wanted = {}
         for id in pairs(known or {}) do wanted[id] = true end
-        for tier in pairs(aliases or {}) do wanted[tier] = true end
+        for tier, base in pairs(aliases or {}) do wanted[tier], wanted[base] = true, true end
         local byId = api.GetSkillLineInfoByID
         for id in pairs(wanted) do
             if ranks[id] == nil then
                 if type(byId) == "function" then
                     local ok, info = pcall(byId, id)
-                    if ok and Known(info) and type(info) == "table" and info.skillID == id
+                    if ok and Known(info) and type(info) == "table" and Integer(info.skillID, id, id)
                         and Integer(info.rank, 0, MAX_SKILL_RANK) then
                         ranks[id] = info.rank
                     elseif not ok or not Known(info) or info ~= nil then
                         unseen[id] = true
                     end
-                else
+                elseif known and known[id] ~= nil then
+                    -- A tier line shares its base line's header, so the base line's own entry stands for both.
                     unseen[id] = true
                 end
             end
         end
     elseif type(GetProfessions) == "function" and type(GetProfessionInfo) == "function" then
         -- Retail has no skill list: only learned professions, by their base line.
-        local professions = { Read(GetProfessions) }
-        for slot = 1, 6 do
+        local professions = { pcall(GetProfessions) }
+        if not professions[1] then return end
+        for slot = 2, 7 do
             local index = professions[slot]
+            if not Known(index) then return end
             if index ~= nil then
                 local _, _, rank, _, _, _, line = Read(GetProfessionInfo, index)
                 if not Integer(rank, 0, MAX_SKILL_RANK) or not Integer(line, 1, 2147483647) then return end
@@ -95,11 +99,15 @@ local function ReadSkills(aliases, known)
 
     for tier, base in pairs(aliases or {}) do
         local rank = ranks[tier]
-        if rank ~= nil then
-            if ranks[base] == nil or rank > ranks[base] then ranks[base] = rank end
-            ranks[tier] = nil
+        if unseen[tier] then
+            -- The base line's rank is unknown while its tier line cannot be read: it keeps its baseline.
+            ranks[base], unseen[base] = nil, true
+        elseif rank ~= nil and ranks[base] ~= nil and not unseen[base] then
+            if rank > ranks[base] then ranks[base] = rank end
+        elseif rank ~= nil and not unseen[base] then
+            ranks[base] = rank
         end
-        unseen[tier] = nil
+        ranks[tier], unseen[tier] = nil, nil
     end
     return ranks, unseen
 end
@@ -124,6 +132,7 @@ local function ReadReputation(known)
         if modern then
             local info = Read(C_Reputation.GetFactionDataByIndex, index)
             if type(info) ~= "table" then return end
+            if not Known(info.isHeader) or not Known(info.isHeaderWithRep) then return end
             id, standing, header, hasRep = info.factionID, Standing(info), info.isHeader, info.isHeaderWithRep
         else
             local _, _, _, _, _, barValue, _, _, isHeader, _, rep, _, _, factionId = Read(GetFactionInfo, index)

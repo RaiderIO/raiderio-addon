@@ -123,6 +123,45 @@ skills[2].rank, collapsed[2946] = 72, true
 s = progress.Sample(baseline, 160, { [2946] = 186 })
 same(s, { { 186, 2, 72 } }, "a hidden tier line is read by ID")
 
+-- A tier line hidden and unreadable by ID leaves its base line's baseline alone: no reset, no false gain later.
+skills = { { id = 186, rank = 1 }, { id = 2946, rank = 70 } }
+collapsed = {}
+install(false)
+_, _, baseline = progress.Sample(nil, 100, { [2946] = 186 })
+local readById = C_SkillInfo.GetSkillLineInfoByID
+C_SkillInfo.GetSkillLineInfoByID = function(id) if id == 2946 then error("unreadable") end return readById(id) end
+collapsed[2946] = true
+s, _, baseline = progress.Sample(baseline, 160, { [2946] = 186 })
+assert(s == nil and baseline.skills[186] == 70, "an unreadable tier line keeps the base baseline")
+C_SkillInfo.GetSkillLineInfoByID, collapsed[2946] = readById, nil
+s = progress.Sample(baseline, 220, { [2946] = 186 })
+assert(s == nil, "the tier line seen again reports no false gain")
+
+-- Retail: a failed profession read keeps every baseline rather than unlearning them.
+C_SkillInfo = nil
+local retail = { 186, 75 }
+GetProfessions = function() return 1, nil, nil, nil, nil end
+GetProfessionInfo = function() return "Mining", 0, retail[2], 300, 0, 0, retail[1] end
+_, _, baseline = progress.Sample(nil, 100)
+assert(baseline.skills[186] == 75, "Retail professions are read by base line")
+GetProfessions = function() error("unavailable") end
+s, _, baseline = progress.Sample(baseline, 160)
+assert(s == nil and baseline.skills[186] == 75, "a failed read keeps the baseline")
+GetProfessions, retail[2] = function() return 1, nil, nil, nil, nil end, 77
+s = progress.Sample(baseline, 220)
+same(s, { { 186, 2, 77 } }, "gains made during the failed read are reported")
+GetProfessions, GetProfessionInfo = nil, nil
+
+-- A base line hidden on the first sample is read by ID, not taken from its lower tier line.
+skills = { { id = 186, rank = 75 }, { id = 2946, rank = 70 } }
+collapsed = { [186] = true }
+install(false)
+_, _, baseline = progress.Sample(nil, 100, { [2946] = 186 })
+assert(baseline.skills[186] == 75, "the hidden base line's own rank is the baseline")
+collapsed = {}
+s = progress.Sample(baseline, 160, { [2946] = 186 })
+assert(s == nil, "expanding the header reports no false gain")
+
 -- Past the per-sample cap, the rest waits for the next sample.
 skills = {}
 for id = 1, 20 do skills[id] = { id = id, rank = 1 } end
@@ -230,15 +269,36 @@ same(beats[2].skills, { { 43, 2, 12 } }, "the next sample lists skill gains")
 same(beats[2].reputation, { { 72, 250, 1250 } }, "and reputation changes")
 assert(on.queued[#on.queued]:find('"skills":[[43,2,12]]', 1, true), "the beacon envelope carries the tuples")
 
+-- A progress read that throws still records the sample, without progress, and keeps the baseline.
+local sample = progress.Sample
+local kept = on.state().progress
+progress.Sample = function() error("broken") end
+skills[1].rank = 13
+on.advance(61)
+beats = on.heartbeats()
+assert(#beats == 3 and beats[3].skills == nil, "the sample is recorded without progress")
+assert(on.state().progress == kept, "a failed read keeps the baseline")
+
+-- Changes the desktop would reject leave the sample and advance the baseline, so they are not sent again.
+progress.Sample = function(baseline, at, aliases)
+    local _, _, updated = sample(baseline, at, aliases)
+    return { { 43, 0, 13 } }, nil, updated
+end
+on.advance(61)
+beats = on.heartbeats()
+assert(#beats == 4 and beats[4].skills == nil, "an invalid change list is dropped from the sample")
+assert(on.state().progress.skills[43] == 13, "and the baseline still advances")
+progress.Sample = sample
+
 -- A reload within the carry window continues the saved baseline; one far later starts over.
 local saved = RaiderIO_Journeys
 skills[1].rank = 14
-local reloaded = journal(1, saved, 1792000000 + 120)
+local reloaded = journal(1, saved, 1792000000 + 183)
 beats = reloaded.heartbeats()
-same(beats[#beats].skills, { { 43, 2, 14 } }, "a reload reports what changed since the last sample")
+same(beats[#beats].skills, { { 43, 1, 14 } }, "a reload reports what changed since the last sample")
 
 skills[1].rank = 20
-local later = journal(1, saved, 1792000000 + 120 + progress.CARRY_SECONDS + 1)
+local later = journal(1, saved, 1792000000 + 183 + progress.CARRY_SECONDS + 1)
 beats = later.heartbeats()
 assert(beats[#beats].skills == nil, "a stale baseline is not continued")
 

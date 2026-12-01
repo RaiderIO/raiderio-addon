@@ -3107,10 +3107,16 @@ function journal.HeartbeatProgress(at)
     local aliases = {}
     for _, rule in ipairs(current.catalog.rules) do
         for tier, base in pairs(type(rule.skillLineAliases) == "table" and rule.skillLineAliases or {}) do
-            if Number(tier) and Number(base) then aliases[tier] = base end
+            if Number(tier) and tier > 0 and Number(base) and base > 0 and tier ~= base then aliases[tier] = base end
         end
     end
-    return reader.Sample(baseline, at, aliases)
+    -- Progress is optional: a failed read sends none and keeps the baseline, and the sample is recorded regardless.
+    local ok, skills, reputation, updated = pcall(reader.Sample, baseline, at, aliases)
+    if not ok then return end
+    if not reader.ValidHeartbeat({ skills = skills, reputation = reputation }) then
+        return nil, nil, updated
+    end
+    return skills, reputation, updated
 end
 
 function journal.Heartbeat(force)
