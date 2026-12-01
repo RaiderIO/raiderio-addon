@@ -270,11 +270,11 @@ local function Remove(saved, registry, request)
     return true
 end
 -- A standing list has no sequence, receipt, or replay proof: every load reapplies it, so it must be idempotent.
--- Only registry-bound scopes are attributable to an owner; unbound rows stay.
+-- Only registry-bound scopes are attributable to an owner; unbound rows stay, but the file is always fenced.
 local function Retire(saved,config)
     local list=type(config)=="table" and config.journeyRetiredOwnerEpochs
     if not Dense(list,MAX_RETIRED_OWNER_EPOCHS) or #list==0 or not UUIDValue(config.journeySourceInstallId)
-        or type(saved)~="table" or type(saved.journals)~="table" or saved.erasure==nil
+        or type(saved)~="table" or saved.version~=JOURNAL_VERSION or type(saved.journals)~="table"
         or saved.source~=nil and (type(saved.source)~="table" or saved.source.installId~=config.journeySourceInstallId) then return false end
     local previous=""
     for _,epoch in ipairs(list) do
@@ -282,7 +282,7 @@ local function Retire(saved,config)
         previous=epoch
     end
     local registry=Registry(saved)
-    if not registry or registry.installId~=config.journeySourceInstallId then return false end
+    if not registry or registry.installId and registry.installId~=config.journeySourceInstallId then return false end
     local activation,changed=config.journeySourceActivation,false
     local activating=type(activation)=="table" and activation.ownerEpoch
     for _,epoch in ipairs(list) do
@@ -302,13 +302,12 @@ local function Retire(saved,config)
             end
         end
     end
-    if changed then
-        -- As after an erase command, unscoped legacy markers must not migrate to a later owner.
-        registry.legacyImportFenced=true
-        Prune(saved,registry)
-        saved.erasure=registry
-    end
-    return changed
+    if not changed and registry.legacyImportFenced then return false end
+    -- As after an erase command, unscoped legacy markers must not migrate to a later owner.
+    if not Prune(saved,registry) and not changed then return false end
+    registry.installId,registry.legacyImportFenced=config.journeySourceInstallId,true
+    saved.erasure=registry
+    return true
 end
 
 local function Run(saved,config,catalog)
@@ -376,7 +375,7 @@ local function Run(saved,config,catalog)
     local removed,removeIssue=Remove(saved,registry,command)
     return Commit(saved,registry,command,fingerprint,not removed and removeIssue or nil)
 end
--- The fourth result reports a standing retirement that removed data; it never affects the command's outcome.
+-- The fourth result reports a standing retirement that changed the file; it never affects the command's outcome.
 -- Refresh already marks the export dirty on every load, so callers need not act on it.
 function erasure.Apply(saved,config,catalog)
     local retired=Retire(saved,config)
