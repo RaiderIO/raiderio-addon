@@ -3128,6 +3128,8 @@ function journal.RestedExperience(context)
     local ok, rested = pcall(GetXPExhaustion)
     if not ok or not Known(rested) then return end
     if rested == nil then return 0 end
+    -- A bonus applied by the client could leave a fraction; the reader takes whole experience.
+    if type(rested) == "number" then rested = math.floor(rested) end
     if Number(rested) then return rested end
 end
 

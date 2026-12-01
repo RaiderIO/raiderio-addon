@@ -129,7 +129,8 @@ for _ = 1, 30 do session.advance() end
 assert(session.rested():sub(-63) == "0 0 " .. string.rep("- ", 29) .. "0",
     "each level-up and a long quiet stretch resend the value: " .. session.rested())
 
-level, rested = 20, 574
+-- A fractional pool is still a reading: it is sent as whole experience.
+level, rested = 20, 574.6
 session.logout()
 local context = session.snapshot()
 assert(context.restedExperience == 574 and context.resting == true, "a logout reads the exact pool and the resting state")
