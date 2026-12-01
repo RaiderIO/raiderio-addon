@@ -651,7 +651,9 @@ function journal.ValidHeartbeat(heartbeat, guid)
         or heartbeat.groupType ~= nil and (not Number(heartbeat.groupType) or heartbeat.groupType > 2)
         or heartbeat.groupSize ~= nil and (not Number(heartbeat.groupSize) or heartbeat.groupSize < 2 or heartbeat.groupSize > 40)
         or heartbeat.gapBefore ~= nil and type(heartbeat.gapBefore) ~= "boolean"
-        or heartbeat.instanceId ~= nil and (not Number(heartbeat.instanceId) or heartbeat.instanceId < 1) then
+        or heartbeat.instanceId ~= nil and (not Number(heartbeat.instanceId) or heartbeat.instanceId < 1)
+        or (heartbeat.skills ~= nil or heartbeat.reputation ~= nil)
+        and not (ns.JourneyProgress and ns.JourneyProgress.ValidHeartbeat(heartbeat)) then
         return false
     end
     local location = heartbeat.location
@@ -3079,6 +3081,44 @@ local function Context(expectedLevel)
     return context
 end
 
+--- Whether the desktop has said it can read the skill and reputation changes on heartbeats.
+---@return boolean
+function journal.ProgressEnabled()
+    local config = ns.CLIENT_CONFIG
+    return type(config) == "table" and config.journeyProgressProtocol == 1
+end
+
+--- The changes since this session's last sample, or a saved one that a reload or quick relog continues.
+---@param at number
+---@return table[]? skills, table[]? reputation, table? baseline
+function journal.HeartbeatProgress(at)
+    local reader = ns.JourneyProgress
+    if not reader or not journal.ProgressEnabled() then
+        current.progress, current.state.progress = nil, nil
+        return
+    end
+    local baseline = current.progress
+    if baseline == nil then
+        local saved = current.state.progress
+        if reader.ValidBaseline(saved) and at >= saved.at and at - saved.at <= reader.CARRY_SECONDS then
+            baseline = saved
+        end
+    end
+    local aliases = {}
+    for _, rule in ipairs(current.catalog.rules) do
+        for tier, base in pairs(type(rule.skillLineAliases) == "table" and rule.skillLineAliases or {}) do
+            if Number(tier) and tier > 0 and Number(base) and base > 0 and tier ~= base then aliases[tier] = base end
+        end
+    end
+    -- Progress is optional: a failed read sends none and keeps the baseline, and the sample is recorded regardless.
+    local ok, skills, reputation, updated = pcall(reader.Sample, baseline, at, aliases)
+    if not ok then return end
+    if not reader.ValidHeartbeat({ skills = skills, reputation = reputation }) then
+        return nil, nil, updated
+    end
+    return skills, reputation, updated
+end
+
 function journal.Heartbeat(force)
     local config = ns.CLIENT_CONFIG
     if not current or not current.semantic or not inWorld or loadingScreen
@@ -3120,6 +3160,7 @@ function journal.Heartbeat(force)
     local instanceId = select(8, Read(GetInstanceInfo))
     if not Number(instanceId) or instanceId < 1 then instanceId = nil end
     local location = ns.ClientBeacon and Read(ns.ClientBeacon.GetJourneyLocation, ns.ClientBeacon)
+    local skills, reputation, progress = journal.HeartbeatProgress(context.occurredAt)
     current.heartbeatSequence = (current.heartbeatSequence or 0) + 1
     local heartbeat = {
         id = current.guid .. ":" .. current.loadNonce .. ":heartbeat:" .. IdentityNumber(current.heartbeatSequence),
@@ -3128,10 +3169,13 @@ function journal.Heartbeat(force)
         sequence = current.heartbeatSequence, context = sampleContext,
         location = location, groupType = groupType, groupSize = groupSize, instanceId = instanceId,
         gapBefore = current.heartbeatGap == true or current.heartbeatLastAt == nil,
+        skills = skills, reputation = reputation,
     }
     if journal.RecordHeartbeat(current, heartbeat) then
         current.heartbeatLastAt = now
         current.heartbeatGap = nil
+        -- The baseline moves only with a recorded sample, so an unrecorded change goes in the next one.
+        if progress then current.progress, current.state.progress = progress, progress end
         journal.PumpHeartbeats(current)
         -- Only a new sample delivers, never a backlog drain: zone time stays current between milestones.
         journal.DeliverObservations(current)
