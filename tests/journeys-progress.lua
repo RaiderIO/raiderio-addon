@@ -6,13 +6,17 @@ local function install(legacyReputation)
         GetNumSkillLines = function() return #skills end,
         GetSkillLineInfo = function(index)
             local line = skills[index]
-            if line.header then return { isHeader = true, skillID = 0, rank = 0 } end
-            if collapsed[line.id] then return { isHeader = true, skillID = 0, rank = 0 } end
-            return { skillID = line.id, rank = line.rank, isHeader = false }
+            if line.missing then return nil end
+            if line.header then return { isHeader = true, skillID = 0, rank = 0, maxRank = 0, skillLineCategoryID = 0 } end
+            if collapsed[line.id] then return { isHeader = true, skillID = 0, rank = 0, maxRank = 0, skillLineCategoryID = 0 } end
+            return {
+                skillID = line.id, rank = line.rank, maxRank = 300, isHeader = line.subHeader == true,
+                skillLineCategoryID = line.category or 6, parentSkillLineID = line.parent or 0,
+            }
         end,
         GetSkillLineInfoByID = byId and function(id)
             for _, line in ipairs(skills) do
-                if line.id == id then return { skillID = id, rank = line.rank } end
+                if line.id == id then return { skillID = id, rank = line.rank, skillLineCategoryID = line.category or 6 } end
             end
         end or nil,
     }
@@ -161,6 +165,99 @@ assert(baseline.skills[186] == 75, "the hidden base line's own rank is the basel
 collapsed = {}
 s = progress.Sample(baseline, 160, { [2946] = 186 })
 assert(s == nil, "expanding the header reports no false gain")
+
+-- Only weapon, secondary and profession lines count; a line's own parent is its base; a ranked sub-header counts;
+-- a row the client cannot describe is skipped rather than ending the read.
+skills = {
+    { id = 43, rank = 10 },
+    { id = 2, rank = 1, category = 7 },
+    { id = 40, rank = 50, category = 9 },
+    { id = 2988, rank = 60, category = 9, parent = 40 },
+    { id = 393, rank = 10, category = 11, subHeader = true },
+    { missing = true },
+}
+collapsed = {}
+install(false)
+_, _, baseline = progress.Sample(nil, 100)
+assert(baseline.skills[2] == nil, "a class skill line is not counted")
+assert(baseline.skills[40] == 60 and baseline.skills[2988] == nil, "a tier line reports under its parent")
+assert(baseline.skills[393] == 10 and baseline.skills[43] == 10, "a ranked sub-header and the rest still count")
+skills[2].rank, skills[4].rank, skills[5].rank = 5, 61, 12
+s = progress.Sample(baseline, 160)
+same(s, { { 40, 1, 61 }, { 393, 2, 12 } }, "gains on a parented tier line and a sub-header")
+
+-- A parent-only tier line hidden by a collapsed header leaves its base line at the higher rank: no false gain later.
+skills = { { id = 40, rank = 1, category = 9 }, { id = 2988, rank = 60, category = 9, parent = 40 } }
+collapsed = {}
+install(false)
+_, _, baseline = progress.Sample(nil, 100)
+collapsed[2988] = true
+s, _, baseline = progress.Sample(baseline, 160)
+assert(s == nil and baseline.skills[40] == 60, "a lower read keeps the baseline")
+collapsed = {}
+s = progress.Sample(baseline, 220)
+assert(s == nil, "the tier line seen again reports no false gain")
+
+-- A missing row makes an ID read that finds nothing inconclusive, so a known line keeps its baseline.
+skills = { { id = 43, rank = 10 }, { id = 186, rank = 50 } }
+install(false)
+_, _, baseline = progress.Sample(nil, 100)
+local byIdRead = C_SkillInfo.GetSkillLineInfoByID
+skills[2] = { missing = true }
+C_SkillInfo.GetSkillLineInfoByID = function(id) if id ~= 186 then return byIdRead(id) end end
+s, _, baseline = progress.Sample(baseline, 160)
+assert(s == nil and baseline.skills[186] == 50, "a known line is not unlearned by a partial read")
+C_SkillInfo.GetSkillLineInfoByID = byIdRead
+
+-- A relearned line without a tier counts from its new rank.
+skills = { { id = 186, rank = 300 } }
+install(false)
+_, _, baseline = progress.Sample(nil, 100)
+skills[1].rank = 1
+s, _, baseline = progress.Sample(baseline, 160)
+assert(s == nil and baseline.skills[186] == 1, "a lower read of a line without a tier is its new baseline")
+skills[1].rank = 5
+same(progress.Sample(baseline, 220), { { 186, 4, 5 } }, "gains after a relearn count")
+
+-- A missing row does not hide a base line whose catalog tier is simply unlearned.
+skills = { { id = 186, rank = 50, category = 11 }, { missing = true } }
+install(false)
+_, _, baseline = progress.Sample(nil, 100, { [2946] = 186 })
+skills[1].rank = 60
+same(progress.Sample(baseline, 160, { [2946] = 186 }), { { 186, 10, 60 } }, "an aliased base line still counts")
+
+-- A hidden line read by ID counts only in a counted category.
+skills = { { id = 2, rank = 1, category = 7 }, { id = 43, rank = 10 } }
+install(false)
+_, _, baseline = progress.Sample(nil, 100)
+baseline.skills[2] = 1
+collapsed, skills[1].rank = { [2] = true }, 5
+s = progress.Sample(baseline, 160)
+assert(s == nil, "a class skill read by ID is not counted")
+collapsed = {}
+
+-- A line the client lists with no maximum rank is not a skill to count.
+skills = { { id = 43, rank = 10 } }
+install(false)
+local scan = C_SkillInfo.GetSkillLineInfo
+C_SkillInfo.GetSkillLineInfo = function(index)
+    local info = scan(index)
+    info.maxRank = 0
+    return info
+end
+C_SkillInfo.GetSkillLineInfoByID = nil
+_, _, baseline = progress.Sample(nil, 100)
+assert(baseline.skills[43] == nil, "a line with no maximum rank is left out")
+
+-- A reputation row the client cannot describe is skipped, and the rest of the list still reads.
+factions = { { id = 72, standing = 1000 }, { id = 76, standing = 250 } }
+skills = {}
+install(false)
+local factionAt = C_Reputation.GetFactionDataByIndex
+C_Reputation.GetFactionDataByIndex = function(index) if index == 1 then return nil end return factionAt(index) end
+_, _, baseline = progress.Sample(nil, 100)
+assert(baseline.reputation[76] == 250 and baseline.reputation[72] == nil, "an unreadable faction row is skipped")
+C_Reputation.GetFactionDataByIndex = factionAt
 
 -- Past the per-sample cap, the rest waits for the next sample.
 skills = {}

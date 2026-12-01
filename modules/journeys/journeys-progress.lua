@@ -12,7 +12,10 @@ owner.MAX_SKILLS_PER_SAMPLE, owner.MAX_REPUTATION_PER_SAMPLE = 16, 32
 -- A saved baseline continues only a reload or a quick relog. Older, it may predate play elsewhere, such as another
 -- computer whose own heartbeats already reported those gains.
 owner.CARRY_SECONDS = 180
-local MAX_SKILLS, MAX_FACTIONS, MAX_SKILL_RANK, MAX_STANDING = 256, 512, 65535, 100000000
+local MAX_SKILLS, MAX_FACTIONS, MAX_SKILL_RANK, MAX_STANDING, MAX_ID = 256, 512, 65535, 100000000, 2147483647
+-- SkillLine categories that count: weapon skills, secondary skills and professions. Class skills, armor and
+-- languages are left out.
+local SKILL_CATEGORIES = { [6] = true, [9] = true, [11] = true }
 
 local function Known(value)
     return type(issecretvalue) ~= "function" or not issecretvalue(value)
@@ -41,37 +44,49 @@ local function Count(values)
     return count
 end
 
----@param aliases? table<number, number> Forever tier line → the base line that reports its rank.
+---@param aliases? table<number, number> Forever tier line → the base line that reports its rank. A line's own
+--- `parentSkillLineID` adds to these.
 ---@return table<number, number>? ranks By skill line; nil when no API reads skills.
 ---@return table<number, boolean> unseen Known lines this read could not see.
+---@return table<number, number> tiers Every tier line → base line known after this read.
 local function ReadSkills(aliases, known)
-    local ranks, unseen = {}, {}
+    local ranks, unseen, tiers = {}, {}, {}
+    for tier, base in pairs(aliases or {}) do tiers[tier] = base end
     local api = type(C_SkillInfo) == "table" and C_SkillInfo or nil
     if api and type(api.GetNumSkillLines) == "function" and type(api.GetSkillLineInfo) == "function" then
         local count = Read(api.GetNumSkillLines)
         if not Integer(count, 0, MAX_SKILLS * 2) then return end
+        local partial = false
         for index = 1, count do
+            -- A row the client cannot describe is skipped: a known line is read by ID below.
             local info = Read(api.GetSkillLineInfo, index)
-            if type(info) ~= "table" then return end
-            if not Known(info.isHeader) then return end
-            if not info.isHeader and Integer(info.skillID, 1, 2147483647) and Integer(info.rank, 0, MAX_SKILL_RANK) then
-                ranks[info.skillID] = info.rank
+            if type(info) ~= "table" then partial = true end
+            -- A ranked sub-header is a skill line too; a plain header has no ID or rank to report.
+            if type(info) == "table" and Integer(info.skillID, 1, MAX_ID) and Integer(info.rank, 0, MAX_SKILL_RANK)
+                and Integer(info.maxRank, 1, MAX_SKILL_RANK) and Integer(info.skillLineCategoryID, 1, MAX_ID)
+                and SKILL_CATEGORIES[info.skillLineCategoryID] then
+                local id, parent = info.skillID, info.parentSkillLineID
+                ranks[id] = info.rank
+                if Integer(parent, 1, MAX_ID) and parent ~= id and tiers[id] == nil then tiers[id] = parent end
             end
         end
         -- A collapsed header hides its lines from the index scan; read the ones already known by ID, and every tier
         -- line and its base line, which report one rank together.
         local wanted = {}
         for id in pairs(known or {}) do wanted[id] = true end
-        for tier, base in pairs(aliases or {}) do wanted[tier], wanted[base] = true, true end
+        for tier, base in pairs(tiers) do wanted[tier], wanted[base] = true, true end
         local byId = api.GetSkillLineInfoByID
         for id in pairs(wanted) do
             if ranks[id] == nil then
                 if type(byId) == "function" then
                     local ok, info = pcall(byId, id)
                     if ok and Known(info) and type(info) == "table" and Integer(info.skillID, id, id)
-                        and Integer(info.rank, 0, MAX_SKILL_RANK) then
+                        and Integer(info.rank, 0, MAX_SKILL_RANK)
+                        and (info.skillLineCategoryID == nil or Integer(info.skillLineCategoryID, 1, MAX_ID)
+                            and SKILL_CATEGORIES[info.skillLineCategoryID]) then
                         ranks[id] = info.rank
-                    elseif not ok or not Known(info) or info ~= nil then
+                    elseif not ok or not Known(info) or info ~= nil or partial and known and known[id] ~= nil then
+                        -- With a row missing from the scan, an ID read that finds nothing does not prove unlearned.
                         unseen[id] = true
                     end
                 elseif known and known[id] ~= nil then
@@ -89,7 +104,7 @@ local function ReadSkills(aliases, known)
             if not Known(index) then return end
             if index ~= nil then
                 local _, _, rank, _, _, _, line = Read(GetProfessionInfo, index)
-                if not Integer(rank, 0, MAX_SKILL_RANK) or not Integer(line, 1, 2147483647) then return end
+                if not Integer(rank, 0, MAX_SKILL_RANK) or not Integer(line, 1, MAX_ID) then return end
                 ranks[line] = rank
             end
         end
@@ -97,7 +112,7 @@ local function ReadSkills(aliases, known)
         return
     end
 
-    for tier, base in pairs(aliases or {}) do
+    for tier, base in pairs(tiers) do
         local rank = ranks[tier]
         if unseen[tier] then
             -- The base line's rank is unknown while its tier line cannot be read: it keeps its baseline.
@@ -109,7 +124,7 @@ local function ReadSkills(aliases, known)
         end
         ranks[tier], unseen[tier] = nil, nil
     end
-    return ranks, unseen
+    return ranks, unseen, tiers
 end
 
 ---@return number? standing
@@ -128,17 +143,18 @@ local function ReadReputation(known)
     local count = Read(modern and C_Reputation.GetNumFactions or GetNumFactions)
     if not Integer(count, 0, MAX_FACTIONS * 2) then return end
     for index = 1, count do
+        -- A row the client cannot describe is skipped: a known faction is read by ID below.
         local id, standing, header, hasRep
         if modern then
             local info = Read(C_Reputation.GetFactionDataByIndex, index)
-            if type(info) ~= "table" then return end
-            if not Known(info.isHeader) or not Known(info.isHeaderWithRep) then return end
-            id, standing, header, hasRep = info.factionID, Standing(info), info.isHeader, info.isHeaderWithRep
+            if type(info) == "table" and Known(info.isHeader) and Known(info.isHeaderWithRep) then
+                id, standing, header, hasRep = info.factionID, Standing(info), info.isHeader, info.isHeaderWithRep
+            end
         else
             local _, _, _, _, _, barValue, _, _, isHeader, _, rep, _, _, factionId = Read(GetFactionInfo, index)
             id, standing, header, hasRep = factionId, barValue, isHeader, rep
         end
-        if (not header or hasRep) and Integer(id, 1, 2147483647) and Integer(standing, -MAX_STANDING, MAX_STANDING) then
+        if (not header or hasRep) and Integer(id, 1, MAX_ID) and Integer(standing, -MAX_STANDING, MAX_STANDING) then
             standings[id] = standing
         end
     end
@@ -178,7 +194,9 @@ local function Diff(previous, values, unseen, limit, gainsOnly)
     local changes = {}
     for _, id in ipairs(ids) do
         local value, before = values[id], previous[id]
-        if before == nil or gainsOnly and value < before then
+        if before == nil then
+            previous[id] = value
+        elseif gainsOnly and value < before then
             previous[id] = value
         elseif #changes < limit then
             changes[#changes + 1] = { id, value - before, value }
@@ -195,7 +213,7 @@ end
 local function ValidValues(values, max, min)
     if type(values) ~= "table" or Count(values) > max then return false end
     for id, value in pairs(values) do
-        if not Integer(id, 1, 2147483647) or not Integer(value, min, min == 0 and MAX_SKILL_RANK or MAX_STANDING) then
+        if not Integer(id, 1, MAX_ID) or not Integer(value, min, min == 0 and MAX_SKILL_RANK or MAX_STANDING) then
             return false
         end
     end
@@ -209,6 +227,7 @@ function owner.ValidBaseline(baseline)
     return type(baseline) == "table" and Integer(baseline.at, 1, 9007199254740991)
         and (baseline.skills == nil or ValidValues(baseline.skills, MAX_SKILLS, 0))
         and (baseline.reputation == nil or ValidValues(baseline.reputation, MAX_FACTIONS, -MAX_STANDING))
+    and (baseline.tiers == nil or ValidValues(baseline.tiers, MAX_SKILLS, 1))
 end
 
 --- Reads current values and lists what changed since `baseline`. The returned baseline replaces it only once the
@@ -223,7 +242,13 @@ function owner.Sample(baseline, at, aliases)
     for id, value in pairs(baseline and baseline.reputation or {}) do updated.reputation[id] = value end
 
     local skills, reputation
-    local ranks, unseenSkills = ReadSkills(aliases, updated.skills)
+    -- Tier lines found through their parent are kept, so a later read that cannot see them still reads them by ID.
+    local known = {}
+    for tier, base in pairs(baseline and baseline.tiers or {}) do known[tier] = base end
+    for tier, base in pairs(aliases or {}) do known[tier] = base end
+    updated.tiers = known
+    local ranks, unseenSkills, tiers = ReadSkills(known, updated.skills)
+    if tiers and Count(tiers) <= MAX_SKILLS then updated.tiers = tiers end
     if ranks and Count(ranks) <= MAX_SKILLS then
         skills = Diff(updated.skills, ranks, unseenSkills, owner.MAX_SKILLS_PER_SAMPLE, true)
     end
@@ -241,7 +266,7 @@ local function ValidChanges(changes, limit, min, max, gainsOnly)
     for _, entry in ipairs(changes) do
         if type(entry) ~= "table" or Count(entry) ~= 3 or #entry ~= 3 then return false end
         local id, change, value = entry[1], entry[2], entry[3]
-        if not Integer(id, last + 1, 2147483647) or not Integer(value, min, max)
+        if not Integer(id, last + 1, MAX_ID) or not Integer(value, min, max)
             or not Integer(change, gainsOnly and 1 or -2 * max, 2 * max) or change == 0
             or not Integer(value - change, min, max) then
             return false
