@@ -1,5 +1,6 @@
 -- Run from modules/journeys with Lua 5.1 and 5.4. Rested experience on Journey heartbeats and logout snapshots.
-local level, experienceMax, rested, resting, failing, wellRested
+local level, experienceMax, rested, resting, failing, wellRested, treeUnreadable
+local protocol = 1
 
 local function journal()
     local callbacks, registered = {}, {}
@@ -23,7 +24,7 @@ local function journal()
     end
     IsResting = function() return resting end
     C_Traits = {
-        GetConfigIDByTreeID = function(treeId) return treeId == 1188 and 7 or nil end,
+        GetConfigIDByTreeID = function(treeId) return not treeUnreadable and treeId == 1188 and 7 or nil end,
         GetNodeInfo = function(configId, nodeId)
             if configId == 7 and nodeId == 110301 then return { activeRank = wellRested or 0 } end
         end,
@@ -39,7 +40,7 @@ local function journal()
     local ns = {
         CLIENT_CONFIG = {
             enableJourneyMetadata = true, enableClientBeacon = true, enableJourneys = true,
-            enableJourneyHeartbeats = true,
+            enableJourneyHeartbeats = true, journeyRestedProtocol = protocol,
             beaconConfigMarker = 4660, journeyMetadataScope = { id = "12345678-1234-1234-1234-123456789abc" },
             journeyObservationProtocol = 2, journeySourceInstallId = "source-install",
         },
@@ -149,7 +150,10 @@ assert(session.last().rested == 168, "and raises the most a heartbeat reports: "
 wellRested = 4
 session.advance()
 assert(session.last().rested == 174 and session.last().restedBonus == 16, "a new rank resends the value")
+-- The tree can be unreadable as the character leaves; the rank read a moment ago still stands.
+treeUnreadable = true
 session.logout()
+treeUnreadable = nil
 assert(session.snapshot().restedBonus == 16, "a logout carries the bonus too")
 wellRested = nil
 
@@ -158,5 +162,14 @@ level, resting = 60, false
 session = journal()
 session.logout()
 assert(session.rested() == "-" and session.snapshot().restedExperience == nil, "nothing is read at the level cap")
+
+-- A desktop that has not said it reads rested experience gets none of it: an older one rejects unknown keys.
+level, rested, resting, protocol = 20, 574, true, nil
+session = journal()
+session.advance()
+session.logout()
+assert(session.rested() == "- -" and session.resting() == "- -", "no heartbeat carries it: " .. session.rested())
+assert(session.snapshot().restedExperience == nil and session.snapshot().resting == nil, "nor does the logout")
+protocol = 1
 
 print("Journey rested experience: heartbeat changes, empty and failed reads, logout snapshot and level cap passed")

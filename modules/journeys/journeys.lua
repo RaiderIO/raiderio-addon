@@ -3109,13 +3109,18 @@ function journal.RestedBonus()
     local configId = Read(C_Traits.GetConfigIDByTreeID, perk.treeId)
     local node = Number(configId) and Read(C_Traits.GetNodeInfo, configId, perk.nodeId)
     local rank = type(node) == "table" and node.activeRank
-    if Number(rank) and rank > 0 and rank <= perk.ranks then return rank * perk.percentPerRank end
+    -- The tree is not always readable (early in a login, at logout); the last rank read then still stands.
+    if Number(rank) then current.restedBonus = math.min(rank, perk.ranks) * perk.percentPerRank end
+    if current.restedBonus and current.restedBonus > 0 then return current.restedBonus end
 end
 
 --- Rested experience below the level cap, where the game reports none as nil; nil here means it could not be read.
 ---@param context JourneyContext
 ---@return number? experience
 function journal.RestedExperience(context)
+    local config = ns.CLIENT_CONFIG
+    -- A desktop that does not know these keys rejects the heartbeat that carries them.
+    if type(config) ~= "table" or config.journeyRestedProtocol ~= 1 then return end
     if not current or not Number(context.level) or context.level >= current.catalog.levelCap
         or not Number(context.experienceMax) or context.experienceMax <= 0 or type(GetXPExhaustion) ~= "function" then
         return
