@@ -6,7 +6,7 @@ local ns = select(2, ...) ---@class ns @The addon namespace.
 local safety = type(ns) == "table" and ns.Safety or nil
 local C_Timer = safety and safety.Timers("beacon") or C_Timer
 
-local MINOR = 7
+local MINOR = 8
 ---@class LibClientBeacon-1.0
 local lib,
 ---@type number?
@@ -18,7 +18,8 @@ end
 lib.packetTransportMinor = MINOR
 local band, bxor, rshift = bit.band, bit.bxor, bit.rshift
 local MAX_APPLICATION_BYTES, MAX_QUEUED_BYTES = 65531, 1048576
-local MAX_WAITING, MAX_URGENT = 32, 8
+-- Urgent holds event beacons; a burst of moments (deaths, kills, encounter results) must not refuse the next one.
+local MAX_WAITING, MAX_URGENT = 32, 32
 local PACKET_OVERHEAD, REFERENCE_CELLS = 24, 4
 local CALIBRATED_CELLS = 18
 local DEFINITION_VERSION = 1
