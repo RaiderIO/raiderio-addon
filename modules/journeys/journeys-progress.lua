@@ -46,11 +46,14 @@ end
 
 ---@param aliases? table<number, number> Forever tier line → the base line that reports its rank. A line's own
 --- `parentSkillLineID` adds to these.
+---@param known? table<number, number> The baseline's lines.
+---@param learned? table<number, number> Tier lines seen learned before; a missing row hides them, not unlearns them.
 ---@return table<number, number>? ranks By skill line; nil when no API reads skills.
 ---@return table<number, boolean> unseen Known lines this read could not see.
----@return table<number, number> tiers Every tier line → base line known after this read.
-local function ReadSkills(aliases, known)
-    local ranks, unseen, tiers = {}, {}, {}
+---@return table<number, number> seen Tier line → base line for each tier line this read found learned.
+---@return table<number, boolean> absent Tier lines a full read found unlearned.
+local function ReadSkills(aliases, known, learned)
+    local ranks, unseen, tiers, absent = {}, {}, {}, {}
     for tier, base in pairs(aliases or {}) do tiers[tier] = base end
     local api = type(C_SkillInfo) == "table" and C_SkillInfo or nil
     if api and type(api.GetNumSkillLines) == "function" and type(api.GetSkillLineInfo) == "function" then
@@ -85,9 +88,12 @@ local function ReadSkills(aliases, known)
                         and (info.skillLineCategoryID == nil or Integer(info.skillLineCategoryID, 1, MAX_ID)
                             and SKILL_CATEGORIES[info.skillLineCategoryID]) then
                         ranks[id] = info.rank
-                    elseif not ok or not Known(info) or info ~= nil or partial and known and known[id] ~= nil then
+                    elseif not ok or not Known(info) or info ~= nil
+                        or partial and (known and known[id] ~= nil or learned and learned[id] ~= nil) then
                         -- With a row missing from the scan, an ID read that finds nothing does not prove unlearned.
                         unseen[id] = true
+                    else
+                        absent[id] = true
                     end
                 elseif known and known[id] ~= nil then
                     -- A tier line shares its base line's header, so the base line's own entry stands for both.
@@ -112,8 +118,10 @@ local function ReadSkills(aliases, known)
         return
     end
 
+    local seen = {}
     for tier, base in pairs(tiers) do
         local rank = ranks[tier]
+        if rank ~= nil and rank > 0 then seen[tier] = base elseif rank == 0 then absent[tier] = true end
         if unseen[tier] then
             -- The base line's rank is unknown while its tier line cannot be read: it keeps its baseline.
             ranks[base], unseen[base] = nil, true
@@ -124,7 +132,7 @@ local function ReadSkills(aliases, known)
         end
         ranks[tier], unseen[tier] = nil, nil
     end
-    return ranks, unseen, tiers
+    return ranks, unseen, seen, absent
 end
 
 ---@return number? standing
@@ -210,12 +218,18 @@ local function Diff(previous, values, unseen, limit, gainsOnly)
     return #changes > 0 and changes or nil
 end
 
-local function ValidValues(values, max, min)
-    if type(values) ~= "table" or Count(values) > max then return false end
+local function ValidValues(values, count, min, max)
+    if type(values) ~= "table" or Count(values) > count then return false end
     for id, value in pairs(values) do
-        if not Integer(id, 1, MAX_ID) or not Integer(value, min, min == 0 and MAX_SKILL_RANK or MAX_STANDING) then
-            return false
-        end
+        if not Integer(id, 1, MAX_ID) or not Integer(value, min, max) then return false end
+    end
+    return true
+end
+
+local function ValidTiers(tiers)
+    if not ValidValues(tiers, MAX_SKILLS, 1, MAX_ID) then return false end
+    for tier, base in pairs(tiers) do
+        if tier == base then return false end
     end
     return true
 end
@@ -225,14 +239,14 @@ end
 ---@return boolean
 function owner.ValidBaseline(baseline)
     return type(baseline) == "table" and Integer(baseline.at, 1, 9007199254740991)
-        and (baseline.skills == nil or ValidValues(baseline.skills, MAX_SKILLS, 0))
-        and (baseline.reputation == nil or ValidValues(baseline.reputation, MAX_FACTIONS, -MAX_STANDING))
-    and (baseline.tiers == nil or ValidValues(baseline.tiers, MAX_SKILLS, 1))
+        and (baseline.skills == nil or ValidValues(baseline.skills, MAX_SKILLS, 0, MAX_SKILL_RANK))
+        and (baseline.reputation == nil or ValidValues(baseline.reputation, MAX_FACTIONS, -MAX_STANDING, MAX_STANDING))
+        and (baseline.tiers == nil or ValidTiers(baseline.tiers))
 end
 
 --- Reads current values and lists what changed since `baseline`. The returned baseline replaces it only once the
 --- sample that carries these changes is recorded.
----@param baseline? table { at, skills, reputation }; nil starts a new baseline with no changes.
+---@param baseline? table { at, skills, reputation, tiers }; nil starts a new baseline with no changes.
 ---@param at number Server seconds of the sample.
 ---@param aliases? table<number, number>
 ---@return table[]? skills, table[]? reputation, table nextBaseline
@@ -242,14 +256,26 @@ function owner.Sample(baseline, at, aliases)
     for id, value in pairs(baseline and baseline.reputation or {}) do updated.reputation[id] = value end
 
     local skills, reputation
-    -- Tier lines found through their parent are kept, so a later read that cannot see them still reads them by ID.
-    local known = {}
-    for tier, base in pairs(baseline and baseline.tiers or {}) do known[tier] = base end
-    for tier, base in pairs(aliases or {}) do known[tier] = base end
-    updated.tiers = known
-    local ranks, unseenSkills, tiers = ReadSkills(known, updated.skills)
-    if tiers and Count(tiers) <= MAX_SKILLS then updated.tiers = tiers end
+    -- Tier lines seen learned are kept, so a later read that cannot see them still reads them by ID.
+    local learned, tiers = {}, {}
+    updated.tiers = {}
+    for tier, base in pairs(baseline and baseline.tiers or {}) do
+        learned[tier], tiers[tier], updated.tiers[tier] = base, base, base
+    end
+    for tier, base in pairs(aliases or {}) do tiers[tier] = base end
+    local ranks, unseenSkills, seen, absent = ReadSkills(tiers, updated.skills, learned)
     if ranks and Count(ranks) <= MAX_SKILLS then
+        -- A tier line found unlearned is forgotten, so seeing it again is a first sight, not a gain.
+        for tier in pairs(absent) do updated.tiers[tier] = nil end
+        for tier, base in pairs(seen) do
+            -- A tier line first seen (or under a new base) can lift its base line past the base's own rank: that is
+            -- a baseline, not a gain. It counts as learned only once its base was readable to re-baseline.
+            local storable = learned[tier] ~= nil or Count(updated.tiers) < MAX_SKILLS
+            if learned[tier] ~= base and storable and (ranks[base] ~= nil or updated.skills[base] == nil) then
+                if ranks[base] ~= nil and updated.skills[base] ~= nil then updated.skills[base] = ranks[base] end
+                updated.tiers[tier] = base
+            end
+        end
         skills = Diff(updated.skills, ranks, unseenSkills, owner.MAX_SKILLS_PER_SAMPLE, true)
     end
     local standings, unseenFactions = ReadReputation(updated.reputation)

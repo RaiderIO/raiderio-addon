@@ -16,7 +16,11 @@ local function install(legacyReputation)
         end,
         GetSkillLineInfoByID = byId and function(id)
             for _, line in ipairs(skills) do
-                if line.id == id then return { skillID = id, rank = line.rank, skillLineCategoryID = line.category or 6 } end
+                if line.id == id then
+                    local info = { skillID = id, rank = line.rank, skillLineCategoryID = line.category or 6 }
+                    if line.noCategory then info.skillLineCategoryID = nil end
+                    return info
+                end
             end
         end or nil,
     }
@@ -259,6 +263,76 @@ _, _, baseline = progress.Sample(nil, 100)
 assert(baseline.reputation[76] == 250 and baseline.reputation[72] == nil, "an unreadable faction row is skipped")
 C_Reputation.GetFactionDataByIndex = factionAt
 
+-- A parent-only tier line hidden when the baseline was set is a baseline when first seen, not a gain.
+skills = { { id = 40, rank = 1, category = 9 }, { id = 2988, rank = 60, category = 9, parent = 40 } }
+collapsed = { [2988] = true }
+install(false)
+_, _, baseline = progress.Sample(nil, 100)
+assert(baseline.skills[40] == 1, "the base line's own rank before its tier line is seen")
+collapsed = {}
+s, _, baseline = progress.Sample(baseline, 160)
+assert(s == nil and baseline.skills[40] == 60 and baseline.tiers[2988] == 40, "a tier line first seen is a baseline")
+skills[2].rank = 62
+same(progress.Sample(baseline, 220), { { 40, 2, 62 } }, "later tier gains count")
+
+-- A learned tier line hidden by a missing row keeps its base line's baseline; the saved pair survives a reload.
+local reloadedBaseline = baseline
+assert(progress.ValidBaseline(reloadedBaseline), "a baseline with tier pairs is valid")
+skills[2], skills[3] = { missing = true }, nil
+local byIdTier = C_SkillInfo.GetSkillLineInfoByID
+C_SkillInfo.GetSkillLineInfoByID = function(id) if id ~= 2988 then return byIdTier(id) end end
+s, _, baseline = progress.Sample(reloadedBaseline, 280)
+assert(s == nil and baseline.skills[40] == 60, "a missing row does not unlearn a learned tier line")
+C_SkillInfo.GetSkillLineInfoByID = byIdTier
+
+-- A tier line first seen while its base line cannot be read waits until the base can be re-baselined.
+skills = { { id = 40, rank = 1, category = 9 }, { id = 2988, rank = 60, category = 9, parent = 40 } }
+collapsed = { [2988] = true }
+install(false)
+_, _, baseline = progress.Sample(nil, 100)
+collapsed, skills[1] = {}, { missing = true }
+local readByIdBase = C_SkillInfo.GetSkillLineInfoByID
+C_SkillInfo.GetSkillLineInfoByID = function(id) if id ~= 40 then return readByIdBase(id) end end
+s, _, baseline = progress.Sample(baseline, 160)
+assert(s == nil and baseline.tiers[2988] == nil, "the tier line is not yet counted as learned")
+C_SkillInfo.GetSkillLineInfoByID, skills[1] = readByIdBase, { id = 40, rank = 1, category = 9 }
+s = progress.Sample(baseline, 220)
+assert(s == nil, "once the base line is readable the tier line is a baseline, not a gain")
+
+-- A tier line a full read finds unlearned is forgotten, so its return is a first sight, not a gain.
+skills = { { id = 186, rank = 1, category = 11 }, { id = 2946, rank = 60, category = 11, parent = 186 } }
+collapsed = {}
+install(false)
+_, _, baseline = progress.Sample(nil, 100)
+local scanTier = table.remove(skills, 2)
+s, _, baseline = progress.Sample(baseline, 160)
+assert(s == nil and baseline.tiers[2946] == nil and baseline.skills[186] == 1, "an unlearned tier line is forgotten")
+skills[2] = scanTier
+s = progress.Sample(baseline, 220)
+assert(s == nil, "the tier line seen again is a baseline")
+
+-- A tier line at rank 0 is not learned.
+skills = { { id = 186, rank = 50, category = 11 }, { id = 2946, rank = 0, category = 11 } }
+install(false)
+_, _, baseline = progress.Sample(nil, 100, { [2946] = 186 })
+assert(baseline.tiers[2946] == nil, "a rank-0 tier line is not stored as learned")
+
+-- A catalog alias wins over a line's own parent, and a line is never its own tier.
+skills = { { id = 186, rank = 50, category = 11 }, { id = 2946, rank = 70, category = 11, parent = 999 },
+    { id = 43, rank = 10, parent = 43 } }
+install(false)
+_, _, baseline = progress.Sample(nil, 100, { [2946] = 186 })
+assert(baseline.skills[186] == 70 and baseline.skills[999] == nil, "the catalog alias decides the base line")
+assert(baseline.skills[43] == 10 and baseline.tiers[43] == nil, "a line naming itself as parent is its own line")
+
+-- A hidden line read by ID counts when the client leaves its category out.
+skills = { { id = 43, rank = 10, noCategory = true } }
+install(false)
+_, _, baseline = progress.Sample(nil, 100)
+collapsed, skills[1].rank = { [43] = true }, 12
+same(progress.Sample(baseline, 160), { { 43, 2, 12 } }, "an ID read without a category counts")
+collapsed = {}
+
 -- Past the per-sample cap, the rest waits for the next sample.
 skills = {}
 for id = 1, 20 do skills[id] = { id = id, rank = 1 } end
@@ -272,6 +346,8 @@ s = progress.Sample(baseline, 220)
 assert(#s == 4 and s[1][1] == 17, "the rest goes in the next sample")
 
 -- Validation mirrors the desktop.
+assert(progress.ValidBaseline({ at = 1, tiers = { [5] = 200000000 } }), "any skill line ID is a valid base")
+assert(not progress.ValidBaseline({ at = 1, tiers = { [40] = 40 } }), "a line cannot be its own tier")
 assert(progress.ValidHeartbeat({}), "no progress is valid")
 assert(not progress.ValidHeartbeat({ skills = {} }), "an empty list is omitted, not sent")
 assert(not progress.ValidHeartbeat({ skills = { { 43, -1, 9 } } }), "skills report gains only")
