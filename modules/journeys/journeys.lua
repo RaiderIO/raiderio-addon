@@ -3127,6 +3127,11 @@ function journal.RestedExperience()
     if Number(rested) then return rested end
 end
 
+-- Context omits both ordinary XP fields when UnitXP is unreadable. Rest only needs the bar's maximum.
+function journal.RestBarMaximum(context)
+    return context.experienceMax or Read(UnitXPMax, "player")
+end
+
 -- IsResting can clear during world teardown, and an unavailable pool then looks like a legitimate zero.
 -- XP and resting can be unreadable independently. Keep each last known value for logout, but only
 -- return a reading for a heartbeat when this call measured XP.
@@ -3134,11 +3139,12 @@ function journal.CaptureRest(context)
     local config = ns.CLIENT_CONFIG
     if not current.semantic or type(config) ~= "table" or config.journeyRestedProtocol ~= 1
         or not inWorld or loadingScreen or resumePending or Read(IsPlayerInWorld) ~= true
-        or Read(UnitGUID, "player") ~= current.guid or not Number(context.level) or context.level >= current.catalog.levelCap
-        or not Number(context.experienceMax) or context.experienceMax == 0 then return end
+        or Read(UnitGUID, "player") ~= current.guid or not Number(context.level) or context.level >= current.catalog.levelCap then return end
+    local maximum = journal.RestBarMaximum(context)
+    if not Number(maximum) or maximum == 0 then return end
     local reading = current.restReading
-    if not reading or reading.level ~= context.level or reading.maximum ~= context.experienceMax then
-        reading = { level = context.level, maximum = context.experienceMax }
+    if not reading or reading.level ~= context.level or reading.maximum ~= maximum then
+        reading = { level = context.level, maximum = maximum }
         current.restReading = reading
     end
     local rested, resting = journal.RestedExperience(), Read(IsResting)
@@ -3246,6 +3252,7 @@ function journal.Heartbeat(now, context, rest)
     current.heartbeatSequence = (current.heartbeatSequence or 0) + 1
     sampleContext.rested, sampleContext.resting, sampleContext.restedBonus =
         journal.HeartbeatRested(rest, current.heartbeatSequence)
+    if sampleContext.rested ~= nil then sampleContext.experienceMax = rest.maximum end
     local heartbeat = {
         id = current.guid .. ":" .. current.loadNonce .. ":heartbeat:" .. IdentityNumber(current.heartbeatSequence),
         scopeId = current.scopeId, guid = current.guid, catalogRevision = current.catalog.revision,
@@ -4495,8 +4502,9 @@ journal.ObserveLogoutSnapshot=function()
     if not current or not current.semantic then return end
     local snapshot={scopeId=current.scopeId,context=Context()}
     local reading = current.restReading
-    if reading and reading.level == snapshot.context.level and reading.maximum == snapshot.context.experienceMax
+    if reading and reading.level == snapshot.context.level and reading.maximum == journal.RestBarMaximum(snapshot.context)
         and reading.experience ~= nil and type(reading.resting) == "boolean" then
+        snapshot.context.experienceMax = reading.maximum
         snapshot.context.restedExperience, snapshot.context.resting = reading.experience, reading.resting
         snapshot.context.restedBonus = reading.bonus
     end
