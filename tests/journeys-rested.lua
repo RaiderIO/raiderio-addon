@@ -174,6 +174,36 @@ context = session.snapshot()
 assert(context.restedExperience == 582 and context.resting == false, "independent XP and rest readings were lost")
 failing = nil
 
+-- UnitXP can disappear independently of the bar maximum and rest APIs. An inn transition and
+-- its logout still carry the right denominator without reporting ordinary level progress.
+for _, heartbeats in ipairs({ true, false }) do
+    rested, resting = 500, false
+    session = journal(heartbeats)
+    session.elapse(2)
+    UnitXP = function() return nil end
+    rested, resting = 579, true
+    session.event("PLAYER_UPDATE_RESTING")
+    if heartbeats then
+        local sample = session.last()
+        assert(sample.rested == 57 and sample.resting == true and sample.experienceMax == 1000 and sample.experience == nil,
+            "a missing UnitXP suppressed the inn heartbeat or fabricated ordinary XP")
+    end
+    rested, resting = nil, false
+    session.logout()
+    context = session.snapshot()
+    assert(context.restedExperience == 579 and context.resting == true and context.experienceMax == 1000
+        and context.experience == nil, "a missing UnitXP lost the inn snapshot or fabricated ordinary XP")
+end
+
+-- A different maximum at teardown still invalidates the cached pool even when ordinary XP is unreadable.
+rested, resting = 579, true
+session = journal()
+UnitXP = function() return nil end
+experienceMax = 1100
+session.logout()
+assert(session.snapshot().restedExperience == nil, "a missing UnitXP hid a changed bar at logout")
+experienceMax = 1000
+
 -- A new XP denominator invalidates both old fields even if a fresh flag is available.
 rested, resting = 500, true
 session = journal()
