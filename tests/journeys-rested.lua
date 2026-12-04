@@ -156,6 +156,30 @@ for _, boundary in ipairs({ "PLAYER_LEAVING_WORLD", "LOADING_SCREEN_ENABLED", "P
     assert(context.resting == true and context.restedExperience == 582, boundary .. " lost the final in-world pool")
 end
 
+-- The two APIs may fail independently. A known flag survives an unreadable one, while a new
+-- explicit flag is usable at logout with the last exact XP. A failed XP read never resends that pool.
+rested, resting = 500, true
+session = journal()
+rested, resting = 582, nil
+session.advance()
+assert(session.last().rested == 58 and session.last().resting == true, "a temporary missing flag lost the inn")
+failing, resting = true, false
+session.advance()
+assert(session.last().rested == nil and session.last().resting == nil, "a failed XP read repeated stale XP")
+session.logout()
+context = session.snapshot()
+assert(context.restedExperience == 582 and context.resting == false, "independent XP and rest readings were lost")
+failing = nil
+
+-- A new XP denominator invalidates both old fields even if a fresh flag is available.
+rested, resting = 500, true
+session = journal()
+experienceMax, failing = 1100, true
+session.advance()
+session.logout()
+assert(session.snapshot().restedExperience == nil and session.snapshot().resting == nil, "old pool crossed XP bars")
+experienceMax, failing = 1000, nil
+
 -- A real exit is equally important. Logout snapshots can run without heartbeat collection.
 rested, resting = 579, true
 session = journal(false)
@@ -210,6 +234,27 @@ treeUnreadable = true
 session.logout()
 treeUnreadable = nil
 assert(session.snapshot().restedBonus == 16, "a logout carries the bonus too")
+wellRested = nil
+
+-- Spending or refunding a point immediately before logout changes the cap and fill rate.
+-- Temporarily losing the trait API or the XP API after the purchase cannot undo that reading.
+for _, event in ipairs({ "PLAYER_TALENT_UPDATE", "TRAIT_CONFIG_UPDATED", "CHARACTER_POINTS_CHANGED" }) do
+    wellRested, rested, resting = 1, 575, true
+    session = journal()
+    wellRested, failing = 3, true
+    session.event(event)
+    C_Traits = nil
+    session.advance()
+    session.logout()
+    assert(session.snapshot().restedBonus == 12 and session.snapshot().restedExperience == 575,
+        event .. " lost a rank change before logout")
+    failing = nil
+    session = journal()
+    wellRested = 0
+    session.event(event)
+    session.logout()
+    assert(session.snapshot().restedBonus == nil, event .. " retained a refunded rank")
+end
 wellRested = nil
 
 -- The level cap has no experience bar to rest.
