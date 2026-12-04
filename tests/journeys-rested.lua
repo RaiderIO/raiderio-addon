@@ -2,7 +2,7 @@
 local level, experienceMax, rested, resting, failing, wellRested, treeUnreadable
 local protocol = 1
 
-local function journal()
+local function journal(heartbeats)
     local callbacks, registered = {}, {}
     local now = 1792000000
     local guid = "Player-123-00000001"
@@ -40,7 +40,7 @@ local function journal()
     local ns = {
         CLIENT_CONFIG = {
             enableJourneyMetadata = true, enableClientBeacon = true, enableJourneys = true,
-            enableJourneyHeartbeats = true, journeyRestedProtocol = protocol,
+            enableJourneyHeartbeats = heartbeats ~= false, journeyRestedProtocol = protocol,
             beaconConfigMarker = 4660, journeyMetadataScope = { id = "12345678-1234-1234-1234-123456789abc" },
             journeyObservationProtocol = 2, journeySourceInstallId = "source-install",
         },
@@ -65,6 +65,8 @@ local function journal()
     event("LOADING_SCREEN_DISABLED")
     callbacks.OnUpdate(nil, 0.01)
     return {
+        event = event,
+        elapse = function(seconds) now = now + seconds end,
         advance = function() now = now + 61; callbacks.OnUpdate(nil, 61) end,
         logout = function() event("PLAYER_LOGOUT") end,
         resting = function()
@@ -131,9 +133,117 @@ assert(session.rested():sub(-63) == "0 0 " .. string.rep("- ", 29) .. "0",
 
 -- A fractional pool is still a reading: it is sent as whole experience.
 level, rested = 20, 574.6
+session.event("UPDATE_EXHAUSTION")
 session.logout()
 local context = session.snapshot()
 assert(context.restedExperience == 574 and context.resting == true, "a logout reads the exact pool and the resting state")
+
+-- Both boundaries can already expose teardown values. The exact reading changes after the last heartbeat,
+-- then a rest-area transition can happen within the forced heartbeat's one-second throttle.
+for _, boundary in ipairs({ "PLAYER_LEAVING_WORLD", "LOADING_SCREEN_ENABLED", "PLAYER_LOGOUT" }) do
+    rested, resting = 500, false
+    session = journal()
+    rested, resting = 579, true
+    session.event("PLAYER_UPDATE_RESTING")
+    rested = 582
+    session.event("UPDATE_EXHAUSTION")
+    session.elapse(2) -- The departure heartbeat is now due, even though the rest-area heartbeat was throttled.
+    rested, resting = nil, false
+    session.event(boundary)
+    assert(session.rested() == "50 -" and session.resting() == "not -", boundary .. " sent teardown rest values")
+    if boundary ~= "PLAYER_LOGOUT" then
+        session.event("PLAYER_UPDATE_RESTING")
+        session.logout()
+    end
+    context = session.snapshot()
+    assert(context.resting == true and context.restedExperience == 582, boundary .. " lost the final in-world pool")
+end
+
+-- The two APIs may fail independently. A known flag survives an unreadable one, while a new
+-- explicit flag is usable at logout with the last exact XP. A failed XP read never resends that pool.
+rested, resting = 500, true
+session = journal()
+rested, resting = 582, nil
+session.advance()
+assert(session.last().rested == 58 and session.last().resting == true, "a temporary missing flag lost the inn")
+failing, resting = true, false
+session.advance()
+assert(session.last().rested == nil and session.last().resting == nil, "a failed XP read repeated stale XP")
+session.logout()
+context = session.snapshot()
+assert(context.restedExperience == 582 and context.resting == false, "independent XP and rest readings were lost")
+failing = nil
+
+-- UnitXP can disappear independently of the bar maximum and rest APIs. An inn transition and
+-- its logout still carry the right denominator without reporting ordinary level progress.
+for _, heartbeats in ipairs({ true, false }) do
+    rested, resting = 500, false
+    session = journal(heartbeats)
+    session.elapse(2)
+    UnitXP = function() return nil end
+    rested, resting = 579, true
+    session.event("PLAYER_UPDATE_RESTING")
+    if heartbeats then
+        local sample = session.last()
+        assert(sample.rested == 57 and sample.resting == true and sample.experienceMax == 1000 and sample.experience == nil,
+            "a missing UnitXP suppressed the inn heartbeat or fabricated ordinary XP")
+    end
+    rested, resting = nil, false
+    session.logout()
+    context = session.snapshot()
+    assert(context.restedExperience == 579 and context.resting == true and context.experienceMax == 1000
+        and context.experience == nil, "a missing UnitXP lost the inn snapshot or fabricated ordinary XP")
+end
+
+-- A different maximum at teardown still invalidates the cached pool even when ordinary XP is unreadable.
+rested, resting = 579, true
+session = journal()
+UnitXP = function() return nil end
+experienceMax = 1100
+session.logout()
+assert(session.snapshot().restedExperience == nil, "a missing UnitXP hid a changed bar at logout")
+experienceMax = 1000
+
+-- A new XP denominator invalidates both old fields even if a fresh flag is available.
+rested, resting = 500, true
+session = journal()
+experienceMax, failing = 1100, true
+session.advance()
+session.logout()
+assert(session.snapshot().restedExperience == nil and session.snapshot().resting == nil, "old pool crossed XP bars")
+experienceMax, failing = 1000, nil
+
+-- A real exit is equally important. Logout snapshots can run without heartbeat collection.
+rested, resting = 579, true
+session = journal(false)
+rested, resting = nil, false
+session.event("PLAYER_UPDATE_RESTING")
+session.logout()
+context = session.snapshot()
+assert(context.resting == false and context.restedExperience == 0, "a real exit with an empty pool still counts")
+
+-- Spending XP between two heartbeat samples is reflected in the offline starting amount.
+rested, resting = 579, false
+session = journal()
+rested = 273
+session.event("PLAYER_XP_UPDATE", "player")
+rested = nil
+session.logout()
+assert(session.snapshot().restedExperience == 273, "XP consumption kept the previous pool")
+
+-- Reload starts another journal; logging out during its initial loading screen cannot reuse the earlier pool.
+rested, resting = 579, true
+session = journal()
+session.event("PLAYER_LOGIN")
+session.logout()
+assert(session.snapshot().restedExperience == nil, "an earlier login supplied the snapshot's pool")
+
+-- A previous level's pool cannot be borrowed while the new level's XP is settling.
+rested, resting = 579, true
+session = journal()
+session.event("PLAYER_LEVEL_UP", 21)
+session.logout()
+assert(session.snapshot().restedExperience == nil, "the old level's rest reading survived a level-up")
 
 resting = nil
 session = journal()
@@ -157,6 +267,27 @@ treeUnreadable = true
 session.logout()
 treeUnreadable = nil
 assert(session.snapshot().restedBonus == 16, "a logout carries the bonus too")
+wellRested = nil
+
+-- Spending or refunding a point immediately before logout changes the cap and fill rate.
+-- Temporarily losing the trait API or the XP API after the purchase cannot undo that reading.
+for _, event in ipairs({ "PLAYER_TALENT_UPDATE", "TRAIT_CONFIG_UPDATED", "CHARACTER_POINTS_CHANGED" }) do
+    wellRested, rested, resting = 1, 575, true
+    session = journal()
+    wellRested, failing = 3, true
+    session.event(event)
+    C_Traits = nil
+    session.advance()
+    session.logout()
+    assert(session.snapshot().restedBonus == 12 and session.snapshot().restedExperience == 575,
+        event .. " lost a rank change before logout")
+    failing = nil
+    session = journal()
+    wellRested = 0
+    session.event(event)
+    session.logout()
+    assert(session.snapshot().restedBonus == nil, event .. " retained a refunded rank")
+end
 wellRested = nil
 
 -- The level cap has no experience bar to rest.
