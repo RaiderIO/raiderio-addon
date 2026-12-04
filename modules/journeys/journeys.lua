@@ -449,6 +449,7 @@ function journal.Guard(fn)
 end
 ns.JourneyJournal = journal
 journal.ValidUTF8 = ValidUTF8
+journal.TRANSITION_HEARTBEAT_INTERVAL = 1
 journal.HEARTBEAT_INTERVAL, journal.MAX_HEARTBEATS_PER_GUID, journal.MAX_HEARTBEATS_EXPORT = 60, 1024, 2048
 local memoryPolicyStatus
 local canonicalOutside, canonicalCounter, canonicalCallbacksReady = nil, 0, false
@@ -3127,14 +3128,14 @@ function journal.RestedExperience()
 end
 
 -- IsResting can clear during world teardown, and an unavailable pool then looks like a legitimate zero.
--- XP and resting can be unreadable independently. Keep each last known value for logout, and indicate
--- whether THIS sample has XP to send in a heartbeat. A refresh or login creates a new journal instance.
+-- XP and resting can be unreadable independently. Keep each last known value for logout, but only
+-- return a reading for a heartbeat when this call measured XP.
 function journal.CaptureRest(context)
     local config = ns.CLIENT_CONFIG
     if not current.semantic or type(config) ~= "table" or config.journeyRestedProtocol ~= 1
         or not inWorld or loadingScreen or resumePending or Read(IsPlayerInWorld) ~= true
         or Read(UnitGUID, "player") ~= current.guid or not Number(context.level) or context.level >= current.catalog.levelCap
-        or not Number(context.experienceMax) or context.experienceMax == 0 then return false end
+        or not Number(context.experienceMax) or context.experienceMax == 0 then return end
     local reading = current.restReading
     if not reading or reading.level ~= context.level or reading.maximum ~= context.experienceMax then
         reading = { level = context.level, maximum = context.experienceMax }
@@ -3144,24 +3145,23 @@ function journal.CaptureRest(context)
     if rested ~= nil then reading.experience = rested end
     if type(resting) == "boolean" then reading.resting = resting end
     reading.bonus = journal.RestedBonus()
-    return rested ~= nil
+    if rested ~= nil then return reading end
 end
 
 --- Rested experience for a heartbeat, with whether the character is resting: sent with a session's first sample,
 --- when either, the level or the Well Rested bonus changes, and every RESTED_REPEAT_SAMPLES otherwise. A new level
 --- rescales the same hundredths, so the reader needs the value again with that level; a change in resting or in
 --- the bonus changes how fast the pool fills.
----@param context JourneyContext
+---@param reading table?
 ---@param sequence number
 ---@return number? units, boolean? resting, number? bonus
-function journal.HeartbeatRested(context, sequence)
-    local reading = current.restReading
-    if not reading or reading.level ~= context.level or reading.maximum ~= context.experienceMax then return end
+function journal.HeartbeatRested(reading, sequence)
+    if not reading then return end
     local bonus, resting = reading.bonus, reading.resting
     local units = math.min(math.floor(journal.MAX_RESTED_UNITS * (100 + (bonus or 0)) / 100),
-        math.floor(reading.experience * journal.RESTED_UNITS_PER_LEVEL / context.experienceMax))
+        math.floor(reading.experience * journal.RESTED_UNITS_PER_LEVEL / reading.maximum))
     local sent = current.heartbeatRested
-    if not sent or sent.units ~= units or sent.level ~= context.level or sent.resting ~= resting
+    if not sent or sent.units ~= units or sent.level ~= reading.level or sent.resting ~= resting
         or sent.bonus ~= bonus or sequence - sent.sequence >= journal.RESTED_REPEAT_SAMPLES then
         return units, resting, bonus
     end
@@ -3198,8 +3198,7 @@ function journal.HeartbeatProgress(at)
     return skills, reputation, updated
 end
 
--- A caller that already sampled passes whether it read fresh XP; a departing world passes false.
-function journal.Heartbeat(force, freshRest)
+function journal.HeartbeatDueAt(interval)
     local config = ns.CLIENT_CONFIG
     if not current or not current.semantic or not inWorld or loadingScreen
         or type(config) ~= "table" or config.enableJourneyHeartbeats ~= true
@@ -3208,13 +3207,15 @@ function journal.Heartbeat(force, freshRest)
     end
     local now = Read(GetTimePreciseSec)
     if not Known(now) or type(now) ~= "number" or now < 0 or now >= math.huge or current.heartbeatLastAt
-        and (now < current.heartbeatLastAt or now - current.heartbeatLastAt < (force and 1 or journal.HEARTBEAT_INTERVAL)) then
+        and (now < current.heartbeatLastAt or now - current.heartbeatLastAt < interval) then
         return
     end
-    local context = Context()
+    return now
+end
+
+function journal.Heartbeat(now, context, rest)
     if not Number(context.occurredAt) or not Number(context.level) or type(context.name) ~= "string"
         or type(context.realm) ~= "string" then return end
-    if freshRest == nil then freshRest = journal.CaptureRest(context) end
     local sampleContext = {
         name = context.name, realm = context.realm, region = context.region,
         classId = context.classId, raceId = context.raceId, level = context.level,
@@ -3243,10 +3244,8 @@ function journal.Heartbeat(force, freshRest)
     local location = ns.ClientBeacon and Read(ns.ClientBeacon.GetJourneyLocation, ns.ClientBeacon)
     local skills, reputation, progress = journal.HeartbeatProgress(context.occurredAt)
     current.heartbeatSequence = (current.heartbeatSequence or 0) + 1
-    if freshRest then
-        sampleContext.rested, sampleContext.resting, sampleContext.restedBonus =
-            journal.HeartbeatRested(sampleContext, current.heartbeatSequence)
-    end
+    sampleContext.rested, sampleContext.resting, sampleContext.restedBonus =
+        journal.HeartbeatRested(rest, current.heartbeatSequence)
     local heartbeat = {
         id = current.guid .. ":" .. current.loadNonce .. ":heartbeat:" .. IdentityNumber(current.heartbeatSequence),
         scopeId = current.scopeId, guid = current.guid, catalogRevision = current.catalog.revision,
@@ -3270,9 +3269,23 @@ function journal.Heartbeat(force, freshRest)
         journal.PumpHeartbeats(current)
         -- Only a new sample delivers, never a backlog drain: zone time stays current between milestones.
         journal.DeliverObservations(current)
-        -- A forced sample marks a transition, where the activation was just sent or is closing.
-        if not force then journal.ResendActivation() end
+        return true
     end
+end
+
+-- Periodic and ordinary zone/group samples only query the game when a heartbeat is due.
+function journal.SampleHeartbeat(interval, context)
+    local now = journal.HeartbeatDueAt(interval)
+    if not now then return end
+    context = context or Context()
+    return journal.Heartbeat(now, context, journal.CaptureRest(context))
+end
+
+-- Rest transitions supply their in-world reading even when a heartbeat may be throttled.
+-- World teardown can still send a final heartbeat, using only the other context fields.
+function journal.TransitionHeartbeat(context, rest)
+    local now = journal.HeartbeatDueAt(journal.TRANSITION_HEARTBEAT_INTERVAL)
+    if now then journal.Heartbeat(now, context or Context(), rest) end
 end
 
 -- Positive, read-only event evidence; all output uses the existing scoped journal and first markers.
@@ -5681,9 +5694,9 @@ if frame then
                 Membership(false)
                 local context = Context()
                 Zone(context)
-                local freshRest = journal.CaptureRest(context)
+                local rest = journal.CaptureRest(context)
                 ObservationUpdate("world")
-                journal.Heartbeat(true, freshRest)
+                journal.TransitionHeartbeat(context, rest)
                 Export()
             end
         end
@@ -5701,7 +5714,7 @@ if frame then
             local tickElapsed = sampleElapsed
             sampleElapsed = 0
             ObservationUpdate("tick", nil, tickElapsed)
-            journal.Heartbeat(false)
+            if journal.SampleHeartbeat(journal.HEARTBEAT_INTERVAL) then journal.ResendActivation() end
             journal.ObserveDoll()
             journal.PumpHeartbeats(current)
             Recovery()
@@ -5737,7 +5750,7 @@ if frame then
 
     function journal.Logout()
         journal.exportAtLogout = true
-        LogoutStep(journal.Heartbeat, true, false)
+        LogoutStep(journal.TransitionHeartbeat)
         canonicalOutside = nil
         LogoutStep(journal.CloseActivation)
         cinematicSession, cinematicSuspended = nil, true
@@ -5790,7 +5803,7 @@ if frame then
     frame:SetScript("OnEvent", function(_, event, ...)
         local a, b, c, d, e = ...
         if event=="LOADING_SCREEN_ENABLED" or event=="PLAYER_LEAVING_WORLD" then
-            journal.Heartbeat(true, false)
+            journal.TransitionHeartbeat()
             if current then current.heartbeatGap = true end
             journal.CloseActivation()
             loadingScreen,resumePending=true,nil
@@ -5829,8 +5842,9 @@ if frame then
         end
 
         if event == "PLAYER_UPDATE_RESTING" or event == "UPDATE_EXHAUSTION" then
-            local freshRest = journal.CaptureRest(Context())
-            if event == "PLAYER_UPDATE_RESTING" then journal.Heartbeat(true, freshRest) end
+            local context = Context()
+            local rest = journal.CaptureRest(context)
+            if event == "PLAYER_UPDATE_RESTING" then journal.TransitionHeartbeat(context, rest) end
             return
         end
         if evidence.observer then evidence.observer:BindSource(journal.SourceBinding()) end
@@ -6135,7 +6149,7 @@ if frame then
 
         if event == "ZONE_CHANGED_NEW_AREA" or event == "ZONE_CHANGED" or event == "ZONE_CHANGED_INDOORS"
             or event == "GROUP_JOINED" or event == "GROUP_LEFT" or event == "GROUP_ROSTER_UPDATE" then
-            journal.Heartbeat(true)
+            journal.SampleHeartbeat(journal.TRANSITION_HEARTBEAT_INTERVAL, context)
         end
 
         if event == "PLAYER_XP_UPDATE" and Known(a) and a == "player" then
