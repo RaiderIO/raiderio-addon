@@ -3133,6 +3133,23 @@ function journal.RestedExperience(context)
     if Number(rested) then return rested end
 end
 
+-- IsResting can clear during world teardown, and an unavailable pool then looks like a legitimate zero.
+-- Keep the exact in-world reading on this journal instance; a refresh or login starts a new one.
+function journal.CaptureRest(context)
+    if not current.semantic or not inWorld or loadingScreen or resumePending or Read(IsPlayerInWorld) ~= true then return end
+    local rested = journal.RestedExperience(context)
+    if rested == nil then
+        current.restReading = nil
+        return
+    end
+    local resting = Read(IsResting)
+    if type(resting) ~= "boolean" then resting = nil end
+    current.restReading = {
+        level = context.level, maximum = context.experienceMax, experience = rested,
+        resting = resting, bonus = journal.RestedBonus(),
+    }
+end
+
 --- Rested experience for a heartbeat, with whether the character is resting: sent with a session's first sample,
 --- when either, the level or the Well Rested bonus changes, and every RESTED_REPEAT_SAMPLES otherwise. A new level
 --- rescales the same hundredths, so the reader needs the value again with that level; a change in resting or in
@@ -3141,13 +3158,11 @@ end
 ---@param sequence number
 ---@return number? units, boolean? resting, number? bonus
 function journal.HeartbeatRested(context, sequence)
-    local rested = journal.RestedExperience(context)
-    if not rested then return end
-    local bonus = journal.RestedBonus()
+    local reading = current.restReading
+    if not reading or reading.level ~= context.level or reading.maximum ~= context.experienceMax then return end
+    local bonus, resting = reading.bonus, reading.resting
     local units = math.min(math.floor(journal.MAX_RESTED_UNITS * (100 + (bonus or 0)) / 100),
-        math.floor(rested * journal.RESTED_UNITS_PER_LEVEL / context.experienceMax))
-    local resting = Read(IsResting)
-    if type(resting) ~= "boolean" then resting = nil end
+        math.floor(reading.experience * journal.RESTED_UNITS_PER_LEVEL / context.experienceMax))
     local sent = current.heartbeatRested
     if not sent or sent.units ~= units or sent.level ~= context.level or sent.resting ~= resting
         or sent.bonus ~= bonus or sequence - sent.sequence >= journal.RESTED_REPEAT_SAMPLES then
@@ -3186,7 +3201,7 @@ function journal.HeartbeatProgress(at)
     return skills, reputation, updated
 end
 
-function journal.Heartbeat(force)
+function journal.Heartbeat(force, useCapturedRest)
     local config = ns.CLIENT_CONFIG
     if not current or not current.semantic or not inWorld or loadingScreen
         or type(config) ~= "table" or config.enableJourneyHeartbeats ~= true
@@ -3201,6 +3216,7 @@ function journal.Heartbeat(force)
     local context = Context()
     if not Number(context.occurredAt) or not Number(context.level) or type(context.name) ~= "string"
         or type(context.realm) ~= "string" then return end
+    if not useCapturedRest then journal.CaptureRest(context) end
     local sampleContext = {
         name = context.name, realm = context.realm, region = context.region,
         classId = context.classId, raceId = context.raceId, level = context.level,
@@ -4465,12 +4481,11 @@ end
 journal.ObserveLogoutSnapshot=function()
     if not current or not current.semantic then return end
     local snapshot={scopeId=current.scopeId,context=Context()}
-    -- Rested experience grows offline at a rate set by whether the character logged out resting; a logout reads
-    -- the exact pool, where a heartbeat rounds it.
-    local rested,resting=journal.RestedExperience(snapshot.context),Read(IsResting)
-    if rested and type(resting)=="boolean" then
-        snapshot.context.restedExperience,snapshot.context.resting=rested,resting
-        snapshot.context.restedBonus=journal.RestedBonus()
+    local reading = current.restReading
+    if reading and reading.level == snapshot.context.level and reading.maximum == snapshot.context.experienceMax
+        and type(reading.resting) == "boolean" then
+        snapshot.context.restedExperience, snapshot.context.resting = reading.experience, reading.resting
+        snapshot.context.restedBonus = reading.bonus
     end
     local active=ns.JourneyErasure and ns.JourneyErasure.Current(RaiderIO_Journeys,ns.CLIENT_CONFIG,ns.CLIENT_JOURNEY_CATALOG)
     if active and active.scopeId==current.scopeId and current.state.ownerEpoch==active.ownerEpoch
@@ -5504,6 +5519,10 @@ local function Refresh()
         end
     end
 
+    if current.semantic and config.journeyRestedProtocol == 1 then
+        Listen("PLAYER_UPDATE_RESTING")
+        Listen("UPDATE_EXHAUSTION")
+    end
     inWorld = Read(IsPlayerInWorld) == true
     CinematicQuery()
     CinematicPump()
@@ -5660,9 +5679,11 @@ if frame then
 
                 Instance()
                 Membership(false)
-                Zone(Context())
+                local context = Context()
+                Zone(context)
+                journal.CaptureRest(context)
                 ObservationUpdate("world")
-                journal.Heartbeat(true)
+                journal.Heartbeat(true, true)
                 Export()
             end
         end
@@ -5716,7 +5737,7 @@ if frame then
 
     function journal.Logout()
         journal.exportAtLogout = true
-        LogoutStep(journal.Heartbeat, true)
+        LogoutStep(journal.Heartbeat, true, true)
         canonicalOutside = nil
         LogoutStep(journal.CloseActivation)
         cinematicSession, cinematicSuspended = nil, true
@@ -5769,7 +5790,7 @@ if frame then
     frame:SetScript("OnEvent", function(_, event, ...)
         local a, b, c, d, e = ...
         if event=="LOADING_SCREEN_ENABLED" or event=="PLAYER_LEAVING_WORLD" then
-            journal.Heartbeat(true)
+            journal.Heartbeat(true, true)
             if current then current.heartbeatGap = true end
             journal.CloseActivation()
             loadingScreen,resumePending=true,nil
@@ -5807,6 +5828,11 @@ if frame then
             return
         end
 
+        if event == "PLAYER_UPDATE_RESTING" or event == "UPDATE_EXHAUSTION" then
+            journal.CaptureRest(Context())
+            if event == "PLAYER_UPDATE_RESTING" then journal.Heartbeat(true, true) end
+            return
+        end
         if evidence.observer then evidence.observer:BindSource(journal.SourceBinding()) end
 
         if event == "PLAYER_DEAD" then
@@ -6112,8 +6138,10 @@ if frame then
         end
 
         if event == "PLAYER_XP_UPDATE" and Known(a) and a == "player" then
+            journal.CaptureRest(context)
             ObservationUpdate("xp")
         elseif event == "PLAYER_LEVEL_UP" and Number(a) then
+            current.restReading = nil
             ObservationUpdate("level", a)
         elseif event == "PLAYER_DEAD" then
             ObservationUpdate("death")
