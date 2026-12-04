@@ -2,7 +2,7 @@
 local level, experienceMax, rested, resting, failing, wellRested, treeUnreadable
 local protocol = 1
 
-local function journal()
+local function journal(heartbeats)
     local callbacks, registered = {}, {}
     local now = 1792000000
     local guid = "Player-123-00000001"
@@ -40,7 +40,7 @@ local function journal()
     local ns = {
         CLIENT_CONFIG = {
             enableJourneyMetadata = true, enableClientBeacon = true, enableJourneys = true,
-            enableJourneyHeartbeats = true, journeyRestedProtocol = protocol,
+            enableJourneyHeartbeats = heartbeats ~= false, journeyRestedProtocol = protocol,
             beaconConfigMarker = 4660, journeyMetadataScope = { id = "12345678-1234-1234-1234-123456789abc" },
             journeyObservationProtocol = 2, journeySourceInstallId = "source-install",
         },
@@ -65,6 +65,7 @@ local function journal()
     event("LOADING_SCREEN_DISABLED")
     callbacks.OnUpdate(nil, 0.01)
     return {
+        event = event,
         advance = function() now = now + 61; callbacks.OnUpdate(nil, 61) end,
         logout = function() event("PLAYER_LOGOUT") end,
         resting = function()
@@ -131,9 +132,61 @@ assert(session.rested():sub(-63) == "0 0 " .. string.rep("- ", 29) .. "0",
 
 -- A fractional pool is still a reading: it is sent as whole experience.
 level, rested = 20, 574.6
+session.event("UPDATE_EXHAUSTION")
 session.logout()
 local context = session.snapshot()
 assert(context.restedExperience == 574 and context.resting == true, "a logout reads the exact pool and the resting state")
+
+-- Both boundaries can already expose teardown values. The exact reading changes after the last heartbeat,
+-- then a rest-area transition can happen within the forced heartbeat's one-second throttle.
+for _, boundary in ipairs({ "PLAYER_LEAVING_WORLD", "LOADING_SCREEN_ENABLED", "PLAYER_LOGOUT" }) do
+    rested, resting = 500, false
+    session = journal()
+    rested, resting = 579, true
+    session.event("PLAYER_UPDATE_RESTING")
+    rested = 582
+    session.event("UPDATE_EXHAUSTION")
+    rested, resting = nil, false
+    session.event(boundary)
+    if boundary ~= "PLAYER_LOGOUT" then
+        session.event("PLAYER_UPDATE_RESTING")
+        session.logout()
+    end
+    context = session.snapshot()
+    assert(context.resting == true and context.restedExperience == 582, boundary .. " lost the final in-world pool")
+end
+
+-- A real exit is equally important. Logout snapshots can run without heartbeat collection.
+rested, resting = 579, true
+session = journal(false)
+rested, resting = nil, false
+session.event("PLAYER_UPDATE_RESTING")
+session.logout()
+context = session.snapshot()
+assert(context.resting == false and context.restedExperience == 0, "a real exit with an empty pool still counts")
+
+-- Spending XP between two heartbeat samples is reflected in the offline starting amount.
+rested, resting = 579, false
+session = journal()
+rested = 273
+session.event("PLAYER_XP_UPDATE", "player")
+rested = nil
+session.logout()
+assert(session.snapshot().restedExperience == 273, "XP consumption kept the previous pool")
+
+-- Reload starts another journal; logging out during its initial loading screen cannot reuse the earlier pool.
+rested, resting = 579, true
+session = journal()
+session.event("PLAYER_LOGIN")
+session.logout()
+assert(session.snapshot().restedExperience == nil, "an earlier login supplied the snapshot's pool")
+
+-- A previous level's pool cannot be borrowed while the new level's XP is settling.
+rested, resting = 579, true
+session = journal()
+session.event("PLAYER_LEVEL_UP", 21)
+session.logout()
+assert(session.snapshot().restedExperience == nil, "the old level's rest reading survived a level-up")
 
 resting = nil
 session = journal()
