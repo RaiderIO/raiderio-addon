@@ -66,6 +66,7 @@ local function journal(heartbeats)
     callbacks.OnUpdate(nil, 0.01)
     return {
         event = event,
+        elapse = function(seconds) now = now + seconds end,
         advance = function() now = now + 61; callbacks.OnUpdate(nil, 61) end,
         logout = function() event("PLAYER_LOGOUT") end,
         resting = function()
@@ -146,8 +147,10 @@ for _, boundary in ipairs({ "PLAYER_LEAVING_WORLD", "LOADING_SCREEN_ENABLED", "P
     session.event("PLAYER_UPDATE_RESTING")
     rested = 582
     session.event("UPDATE_EXHAUSTION")
+    session.elapse(2) -- The departure heartbeat is now due, even though the rest-area heartbeat was throttled.
     rested, resting = nil, false
     session.event(boundary)
+    assert(session.rested() == "50 -" and session.resting() == "not -", boundary .. " sent teardown rest values")
     if boundary ~= "PLAYER_LOGOUT" then
         session.event("PLAYER_UPDATE_RESTING")
         session.logout()
