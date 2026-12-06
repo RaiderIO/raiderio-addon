@@ -959,11 +959,18 @@ local function CreateOptions()
                     value.a = 1 + a
                 end
             else
-                ---@diagnostic expect-next-line: undefined-field
-                local a = ColorPickerFrame.GetColorAlpha and ColorPickerFrame:GetColorAlpha() or (1 - OpacitySliderFrame:GetValue()) -- TODO `pre-11.0`
-                ---@diagnostic expect-next-line: undefined-field
+                local function getAlpha()
+                    local f = ColorPickerFrame.GetColorAlpha
+                    if f then
+                        return f(ColorPickerFrame)
+                    end
+                    if OpacitySliderFrame then
+                        return 1 - OpacitySliderFrame:GetValue() -- TODO `pre-11.0`
+                    end
+                    return 1
+                end
                 value.r, value.g, value.b = ColorPickerFrame:GetColorRGB()
-                value.a = a
+                value.a = getAlpha()
             end
             configOptions.ColorPickerUpdate(self, value)
         end
@@ -1515,10 +1522,10 @@ local function CreateInterfacePanel()
 
     if panel.parent then
         local category = Settings.GetCategory(panel.parent)
-        local subcategory, layout = Settings.RegisterCanvasLayoutSubcategory(category, panel, panel.name, panel.name)
+        local subcategory = Settings.RegisterCanvasLayoutSubcategory(category, panel, panel.name)
         subcategory.ID = panel.name
     else
-        local category, layout = Settings.RegisterCanvasLayoutCategory(panel, panel.name, panel.name)
+        local category = Settings.RegisterCanvasLayoutCategory(panel, panel.name)
         category.ID = panel.name
         Settings.RegisterAddOnCategory(category)
     end
@@ -1594,7 +1601,7 @@ local function CreateSlashCommand()
                     local action = journeyAction and journeyAction:lower()
                     local accepted, result = ns.JourneyEvidenceProbe.Command(action, journeyKind and journeyKind:lower())
                     if action == "status" then
-                        local status = result
+                        local status = result ---@type JourneyEvidenceProbeStatus
                         ns.PrintWithAddonPrefix(format("Journey evidence probe %s (%s), %d/%d events, limit %ds, trade-success constant=%s, stopped=%s",
                             status.active and "active" or "inactive", tostring(status.kind or "none"), status.count,
                             status.maxEvents, status.maxSeconds, tostring(status.tradeSuccessConstantAvailable), tostring(status.stopReason or "none")))

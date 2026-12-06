@@ -372,8 +372,8 @@ local function ScanGuildNews()
     end)
 end
 
-local LOOT_SLOT_ITEM = LOOT_SLOT_ITEM or Enum.LootSlotType.Item ---@diagnostic expect-line: undefined-global
-local LOOT_SLOT_CURRENCY = LOOT_SLOT_CURRENCY or Enum.LootSlotType.Currency ---@diagnostic expect-line: undefined-global
+local LOOT_SLOT_ITEM = LOOT_SLOT_ITEM or Enum.LootSlotType.Item
+local LOOT_SLOT_CURRENCY = LOOT_SLOT_CURRENCY or Enum.LootSlotType.Currency
 
 local function OnEvent(event, ...)
     if event == "LOOT_READY" then

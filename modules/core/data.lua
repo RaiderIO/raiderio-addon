@@ -88,6 +88,7 @@ end
 ---@field public lastModified string @A date like "2017-06-03T00:41:07Z"
 ---@field public enableCombatLogTracking boolean
 ---@field public enableGameDataCollection? boolean
+---@field public gameDataAcks? table<string, table<string, number>> @Imported game data, as the latest server time per collector ID and partition key.
 ---@field public enableAlwaysOnCombatLogging? boolean
 ---@field public enableWorldActivityTracking? boolean
 ---@field public enableDelveActivityTracking? boolean
@@ -107,10 +108,35 @@ end
 ---@field public beaconPlacement? "top-left"|"top"|"top-right"|"left"|"right"|"bottom-left"|"bottom"|"bottom-right" @Defaults to `"bottom-right"`.
 ---@field public beaconConfigMarker? number @Public nonzero 16-bit configuration marker.
 ---@field public enableDuelTracking? boolean @Enables duel snapshots and combat logging when client control is allowed.
----@field public beaconTransport? table @Immutable optical transport definition, applied on reload.
----@field public beaconTransportTest? table @`{ announce, probe, packets }`: definitions and probe count for the optical format test.
+---@field public beaconTransport? LibClientBeaconDefinition @Immutable optical transport definition, applied on reload.
+---@field public beaconTransportTest? { announce: LibClientBeaconDefinition, probe: LibClientBeaconDefinition, packets: number } @Definitions and probe count for the optical format test.
 ---@field public beaconDebug? boolean @Passive, bounded sender journal; applied on reload.
----@field public beaconDiagnostics? table @Explicit, bounded diagnostic plan; requires a slash-command request.
+---@field public beaconDiagnostics? BeaconDiagnosticsConfig @Explicit, bounded diagnostic plan; requires a slash-command request.
+---@field public characterObservationGuildProtocol? number
+---@field public enableJourneys? boolean
+---@field public enableJourneyMetadata? boolean
+---@field public enableJourneyHeartbeats? boolean
+---@field public enableJourneyObservations? boolean
+---@field public journeySourceActivationTicket? string
+---@field public journeySourceActivation? JourneyErasureActivation @Untrusted.
+---@field public journeySourceInstallId? string
+---@field public journeySourceOwnerEpoch? string
+---@field public journeyRetiredOwnerEpochs? string[] @Untrusted. A standing list of owners whose data must go.
+---@field public journeyMetadataScope? { id: string }
+---@field public journeyErasureProtocol? number
+---@field public journeyErasureRequest? JourneyErasureRequest @Untrusted.
+---@field public journeyObservationProtocol? number
+---@field public journeyHistoryOriginProtocol? number
+---@field public journeyCloseCallProtocol? number @`1` or `2` when the desktop offers close call episodes.
+---@field public journeyEncounterProtocol? number @`1` or `2` when the desktop offers encounter episodes.
+---@field public journeyMemoryObservationProtocol? number @Set when the desktop requests memory observation.
+---@field public journeyObservationPartsProtocol? number
+---@field public journeyKillCounterProtocol? number
+---@field public journeyProgressProtocol? number
+---@field public journeyRestedProtocol? number
+---@field public enableJourneyDolls? boolean
+---@field public roamingThreatProtocol? number
+---@field public canonicalInstanceProtocol? number
 
 ---@return ClientConfig
 function ns:GetClientConfig()

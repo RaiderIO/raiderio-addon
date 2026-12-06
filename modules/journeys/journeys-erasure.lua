@@ -1,5 +1,103 @@
-local ns = select(2, ...) ---@class ns @The addon namespace.
+-- dependencies: module, util
 
+local ns = select(2, ...) ---@class ns @The addon namespace.
+local util = ns:GetModule("Util") ---@type UtilModule
+
+-- Journey source control: which owner a scope of saved Journey data belongs to, and the erase, verify and
+-- activate commands the backend sends through the client config. Nothing is removed unless ownership is proven.
+
+---@class JourneyErasureReference @The verification an activation depends on.
+---@field public operationId string
+---@field public targetOwnerEpoch string
+---@field public sequence number
+---@field public pageId string
+
+---@class JourneyErasureCommandBase @What every command has.
+---@field public protocol number
+---@field public kind? "activate"|"erase"|"verify" @Which command it is. The kept activation has none.
+---@field public installId string
+---@field public sequence number
+
+---@class JourneyErasureActivation : JourneyErasureCommandBase @The "activate" command, which makes one owner the collecting one. Kept as the current activation.
+---@field public activationId string
+---@field public ownerEpoch string
+---@field public scopeId string
+---@field public ticketId string
+---@field public requiresErasure? JourneyErasureReference
+
+---@class JourneyErasureSelection @What `Remove` takes away: the scopes, and the owner stamp on characters.
+---@field public targetOwnerEpoch string
+---@field public scopeIds string[]
+
+---@class JourneyErasureRequest : JourneyErasureCommandBase, JourneyErasureSelection @The "erase" command, which removes one page of scopes, or the "verify" command, which checks that an owner has nothing left.
+---@field public operationId string
+---@field public pageId string
+
+---@alias JourneyErasureCommand JourneyErasureActivation|JourneyErasureRequest
+
+---@class JourneyErasureReceipt @Proof that an erase or verify command was carried out.
+---@field public protocol number
+---@field public kind "erase"|"verify"
+---@field public sequence number
+---@field public pageId string
+---@field public operationId string
+---@field public installId string
+---@field public targetOwnerEpoch string
+
+---@class JourneyErasureProof @What is remembered of a recent command, so that a replay gets the same answer.
+---@field public fingerprint string
+---@field public kind "erase"|"verify"|"activate"
+---@field public receipt? JourneyErasureReceipt
+---@field public failure? string
+
+---@class JourneyErasureRegistry @The `erasure` of the saved Journey data.
+---@field public protocol number
+---@field public installId? string
+---@field public highestSequence number
+---@field public retiredThrough number @Commands up to this sequence are no longer remembered.
+---@field public recent table<number, JourneyErasureProof> @By sequence.
+---@field public scopes table<string, string> @The owner epoch of each scope.
+---@field public activation? JourneyErasureActivation
+---@field public legacyImportFenced boolean
+
+---@class JourneyErasureInspection @What the saved data refers to.
+---@field public refs table<string, true> @Every scope a row refers to.
+---@field public owners table<string, true> @Every owner epoch found.
+---@field public unknown boolean @Something could not be attributed to an owner.
+---@field public remaining boolean @The target owner still has data.
+
+---@class JourneyErasureExport
+---@field public protocol number
+---@field public installId? string
+---@field public highestSequence? number
+---@field public retiredThrough? number
+---@field public receipts JourneyErasureReceipt[]
+---@field public ownerEpochs? string[]
+---@field public unverifiedLegacy boolean
+---@field public activation? JourneyErasureActivation
+
+---@class JourneyErasureLiveContext @What the journal knows at the moment of a live activation packet. Untrusted.
+---@field public guid string
+---@field public loadNonce string
+---@field public worldCycle number
+---@field public active boolean
+---@field public collecting boolean
+---@field public occurredAt? number @Nothing when the clock could not be read, which `Live` refuses.
+---@field public worldReadyAt number
+---@field public observationEpoch? string
+
+---@class JourneyErasureLiveActivation : JourneyErasureActivation
+---@field public guid string
+---@field public loadNonce string
+---@field public occurredAt number
+---@field public worldReadyAt number
+---@field public worldCycle number
+---@field public active boolean
+---@field public collecting boolean
+---@field public historyOriginProtocol? number
+---@field public observationEpoch? string
+
+---@class JourneyErasure
 local erasure = {}
 ns.JourneyErasure = erasure
 
@@ -11,27 +109,47 @@ local MAX_HEARTBEATS, MAX_DOLLS = 1024, 32
 -- Only live journal references and the current capability retain scope ownership; consent history does not.
 local MAX_LIVE_SCOPES = MAX_JOURNALS * (MAX_FIRSTS + MAX_PENDING + MAX_CHECKPOINTS + MAX_HEARTBEATS + MAX_DOLLS + MAX_LOOT + 2) + 2
 local UUID = "^%x%x%x%x%x%x%x%x%-%x%x%x%x%-%x%x%x%x%-%x%x%x%x%-%x%x%x%x%x%x%x%x%x%x%x%x$"
+
+---@param value any @Untrusted.
+---@param positive? boolean @Refuse zero as well.
+---@return boolean
+---@guard value is number
 local function Integer(value, positive)
     return type(value) == "number" and value == value and value >= (positive and 1 or 0) and value <= MAX_NUMBER and value % 1 == 0
 end
-local function Decimal(value) return string.format("%.0f", value) end
+
+---@param value number
+---@return string
+local function Decimal(value) return format("%.0f", value) end
+
+---@param value any @Untrusted.
+---@return boolean @`true` for a lowercase UUID.
+---@guard value is string
 local function UUIDValue(value)
     return type(value) == "string" and value == value:lower() and value:match(UUID) ~= nil
 end
+
+---@generic T : table
+---@param value T
+---@return T copy @A shallow copy.
 local function Copy(value)
-    local result = {}
+    local result = {} ---@type table<any, any>
     for key, item in pairs(value) do result[key] = item end
     return result
 end
-local function Count(value)
-    local count = 0
-    for _ in pairs(value) do count = count + 1 end
-    return count
-end
+
+---@param value table<any, any> @Untrusted keys.
+---@param allowed table<string, true>
+---@return boolean @`true` when the table has no other keys.
 local function Fields(value, allowed)
     for key in pairs(value) do if not allowed[key] then return false end end
     return true
 end
+
+---@param value table<any, any>|false|nil @Untrusted.
+---@param maximum number
+---@return boolean @`true` for an array without holes of at most that many items.
+---@guard value is table
 local function Dense(value, maximum)
     if type(value) ~= "table" or #value > maximum then return false end
     local count = 0
@@ -41,36 +159,59 @@ local function Dense(value, maximum)
     end
     return count == #value
 end
+
+---@param value any @Untrusted.
+---@param sequence number
+---@return boolean @`true` for the sequence followed by a 64 digit lowercase hexadecimal digest.
 local function Identity(value, sequence)
     if type(value) ~= "string" then return false end
     local prefix, digest = value:match("^(%d+):([0-9a-f]+)$")
     return prefix == Decimal(sequence) and digest ~= nil and #digest == 64
 end
+
+---@alias JourneyErasureFingerprinted number|string|table<number|string, JourneyErasureFingerprinted>
+
+--- A text that is the same for equal content, whatever the order of the keys.
+---@param value JourneyErasureFingerprinted
+---@return string
 local function Fingerprint(value)
     if type(value) == "number" then return "n" .. Decimal(value) end
     if type(value) == "string" then return "s" .. #value .. ":" .. value end
-    local keys, output = {}, {}
+    local keys, output = {}, {} ---@type (number|string)[], string[]
     for key in pairs(value) do keys[#keys + 1] = key end
     table.sort(keys, function(a, b) return tostring(a) < tostring(b) end)
     for _, key in ipairs(keys) do output[#output + 1] = Fingerprint(key) .. "=" .. Fingerprint(value[key]) end
     return "{" .. table.concat(output, ";") .. "}"
 end
+
+---@param value? JourneyErasureReference @Untrusted.
+---@return boolean
 local function Reference(value)
     return type(value) == "table" and Fields(value, {operationId=true,targetOwnerEpoch=true,sequence=true,pageId=true})
         and UUIDValue(value.operationId) and UUIDValue(value.targetOwnerEpoch) and Integer(value.sequence, true)
         and Identity(value.pageId, value.sequence)
 end
+
+---@param value? JourneyErasureCommand @Untrusted.
+---@return boolean
+---@guard value is JourneyErasureActivation
 local function Activation(value)
     return type(value) == "table" and Fields(value, {protocol=true,kind=true,installId=true,sequence=true,activationId=true,ownerEpoch=true,scopeId=true,ticketId=true,requiresErasure=true})
         and value.protocol == PROTOCOL and (value.kind == nil or value.kind == "activate") and UUIDValue(value.installId)
         and Integer(value.sequence, true) and Identity(value.activationId, value.sequence) and UUIDValue(value.ownerEpoch)
         and UUIDValue(value.scopeId) and UUIDValue(value.ticketId) and (value.requiresErasure == nil or Reference(value.requiresErasure))
 end
+
+---@param value? JourneyErasureReceipt @Untrusted.
+---@return boolean
 local function Receipt(value)
     return type(value) == "table" and Fields(value, {protocol=true,kind=true,sequence=true,pageId=true,operationId=true,installId=true,targetOwnerEpoch=true})
         and value.protocol == PROTOCOL and (value.kind == "erase" or value.kind == "verify") and Integer(value.sequence, true)
         and Identity(value.pageId, value.sequence) and UUIDValue(value.operationId) and UUIDValue(value.installId) and UUIDValue(value.targetOwnerEpoch)
 end
+
+---@param saved JourneySavedVariables
+---@return JourneyErasureRegistry? registry @A validated copy, or an empty one when nothing is saved. Nothing for an invalid one.
 local function Registry(saved)
     if saved.erasure == nil then
         return { protocol=PROTOCOL, highestSequence=0, retiredThrough=0, recent={}, scopes={}, legacyImportFenced=false }
@@ -79,12 +220,13 @@ local function Registry(saved)
     if type(value) ~= "table" or not Fields(value, {protocol=true,installId=true,highestSequence=true,retiredThrough=true,recent=true,scopes=true,activation=true,legacyImportFenced=true})
         or value.protocol ~= PROTOCOL or not UUIDValue(value.installId) or not Integer(value.highestSequence, false)
         or not Integer(value.retiredThrough, false) or value.retiredThrough > value.highestSequence
-        or type(value.recent) ~= "table" or Count(value.recent) > WINDOW or type(value.scopes) ~= "table"
-        or Count(value.scopes) > MAX_LIVE_SCOPES or type(value.legacyImportFenced) ~= "boolean"
+        or type(value.recent) ~= "table" or util:TableCount(value.recent) > WINDOW or type(value.scopes) ~= "table"
+        or util:TableCount(value.scopes) > MAX_LIVE_SCOPES or type(value.legacyImportFenced) ~= "boolean"
         or value.activation ~= nil and (not Activation(value.activation) or value.activation.installId ~= value.installId
             or value.activation.sequence > value.highestSequence or value.scopes[value.activation.scopeId] ~= value.activation.ownerEpoch) then
         return nil
     end
+    ---@param sequence number
     for sequence, proof in pairs(value.recent) do
         if not Integer(sequence, true) or sequence <= value.retiredThrough or sequence > value.highestSequence
             or type(proof) ~= "table" or not Fields(proof, {fingerprint=true,kind=true,receipt=true,failure=true})
@@ -98,37 +240,48 @@ local function Registry(saved)
     return { protocol=PROTOCOL, installId=value.installId, highestSequence=value.highestSequence, retiredThrough=value.retiredThrough,
         recent=Copy(value.recent), scopes=Copy(value.scopes), activation=value.activation, legacyImportFenced=value.legacyImportFenced }
 end
+
+---@param config? ClientConfig
+---@param catalog? JourneyCatalog
+---@return boolean @`true` when both sides speak this protocol.
 local function Enabled(config, catalog)
     return type(config) == "table" and config.journeyErasureProtocol == PROTOCOL
         and type(catalog) == "table" and catalog.sourceErasureProtocol == PROTOCOL
 end
 
 -- Scope ownership comes from explicit activation, never from a GUID, current login, or an unowned boolean.
+---@param saved? JourneySavedVariables @Untrusted.
+---@param registry JourneyErasureRegistry
+---@param target? string @The owner epoch to look for.
+---@return JourneyErasureInspection? inspection
+---@return string? issue
 local function Inspect(saved, registry, target)
-    if type(saved) ~= "table" or saved.version ~= JOURNAL_VERSION or type(saved.journals) ~= "table" or Count(saved.journals) > MAX_JOURNALS then
+    if type(saved) ~= "table" or saved.version ~= JOURNAL_VERSION or type(saved.journals) ~= "table" or util:TableCount(saved.journals) > MAX_JOURNALS then
         return nil, "unsupported Journey source journal; preserved"
     end
-    local refs, owners, unknown, remaining = {}, {}, false, false
+    local refs, owners, unknown, remaining = {}, {}, false, false ---@type table<string, true>, table<string, true>, boolean, boolean
     if not Fields(saved, {version=true,journals=true,source=true,semanticProtocol=true,legacyMigration=true,erasure=true}) then unknown=true end
     if saved.source ~= nil and (type(saved.source) ~= "table" or not Fields(saved.source, {installId=true,epoch=true,sequence=true,recordSequence=true})) then unknown=true end
+    ---@param value any @Untrusted. A scope a row refers to.
     local function Scope(value)
         if not UUIDValue(value) then unknown=true; return end
         refs[value]=true
         local owner=registry.scopes[value]
         if not owner then unknown=true else owners[owner]=true; if owner == target then remaining=true end end
     end
+    ---@param value? { scopeId: string } @Untrusted. A saved row.
     local function Row(value)
         if type(value) ~= "table" then unknown=true else Scope(value.scopeId) end
     end
     for guid, state in pairs(saved.journals) do
         if type(guid) ~= "string" or type(state) ~= "table" or not Dense(state.pending, MAX_PENDING)
-            or type(state.firsts) ~= "table" or Count(state.firsts) > MAX_FIRSTS
+            or type(state.firsts) ~= "table" or util:TableCount(state.firsts) > MAX_FIRSTS
             or state.firstScopes ~= nil and type(state.firstScopes) ~= "table"
-            or state.checkpoints ~= nil and (type(state.checkpoints) ~= "table" or Count(state.checkpoints) > MAX_CHECKPOINTS)
+            or state.checkpoints ~= nil and (type(state.checkpoints) ~= "table" or util:TableCount(state.checkpoints) > MAX_CHECKPOINTS)
             or state.heartbeats ~= nil and not Dense(state.heartbeats, MAX_HEARTBEATS)
             or state.dolls ~= nil and not Dense(state.dolls, MAX_DOLLS)
-            or state.pendingLoot ~= nil and (type(state.pendingLoot) ~= "table" or Count(state.pendingLoot) > MAX_LOOT)
-            or state.pendingGroupLoot ~= nil and (type(state.pendingGroupLoot) ~= "table" or Count(state.pendingGroupLoot) > MAX_LOOT) then
+            or state.pendingLoot ~= nil and (type(state.pendingLoot) ~= "table" or util:TableCount(state.pendingLoot) > MAX_LOOT)
+            or state.pendingGroupLoot ~= nil and (type(state.pendingGroupLoot) ~= "table" or util:TableCount(state.pendingGroupLoot) > MAX_LOOT) then
             return nil, "invalid Journey source structures; preserved"
         end
         if state.ownerEpoch ~= nil then
@@ -154,26 +307,41 @@ local function Inspect(saved, registry, target)
             attributed=true
             if type(marker) ~= "string" then unknown=true else Scope(scope) end
         end
-        if state.firstCount ~= Count(state.firsts) or not attributed then unknown=true end
+        if state.firstCount ~= util:TableCount(state.firsts) or not attributed then unknown=true end
     end
     if saved.legacyMigration ~= nil then Row(saved.legacyMigration) end
     if registry.activation then Scope(registry.activation.scopeId) end
-    if Count(owners)>MAX_EXPORTED_OWNER_EPOCHS then unknown=true end
+    if util:TableCount(owners)>MAX_EXPORTED_OWNER_EPOCHS then unknown=true end
     return { refs=refs, owners=owners, unknown=unknown, remaining=remaining }
 end
+
+--- Forgets the owner of every scope that nothing refers to any more.
+---@param saved JourneySavedVariables
+---@param registry JourneyErasureRegistry
+---@return boolean
 local function Prune(saved, registry)
     local inspect=Inspect(saved,registry)
     if not inspect then return false end
     for scope in pairs(registry.scopes) do if not inspect.refs[scope] then registry.scopes[scope]=nil end end
     return true
 end
+
+--- Remembers the outcome of a command and saves the registry.
+---@param saved JourneySavedVariables
+---@param registry JourneyErasureRegistry
+---@param command JourneyErasureCommand
+---@param fingerprint string
+---@param failure? string
+---@return boolean applied
+---@return string? issue
+---@return JourneySavedVariables saved
 local function Commit(saved, registry, command, fingerprint, failure)
     local sequence=command.sequence
     registry.installId=command.installId
-    registry.highestSequence=math.max(registry.highestSequence,sequence)
-    registry.retiredThrough=math.max(registry.retiredThrough,registry.highestSequence-WINDOW)
+    registry.highestSequence=max(registry.highestSequence,sequence)
+    registry.retiredThrough=max(registry.retiredThrough,registry.highestSequence-WINDOW)
     for old in pairs(registry.recent) do if old <= registry.retiredThrough then registry.recent[old]=nil end end
-    local receipt
+    local receipt ---@type JourneyErasureReceipt?
     if not failure and command.kind ~= "activate" then
         receipt={protocol=PROTOCOL,kind=command.kind,sequence=sequence,pageId=command.pageId,operationId=command.operationId,
             installId=command.installId,targetOwnerEpoch=command.targetOwnerEpoch}
@@ -183,6 +351,10 @@ local function Commit(saved, registry, command, fingerprint, failure)
     saved.erasure=registry
     return not failure, failure, saved
 end
+
+---@param config ClientConfig
+---@return JourneyErasureCommand? command @The one valid command of the config.
+---@return string? issue
 local function Command(config)
     local request, activation=config.journeyErasureRequest,config.journeySourceActivation
     if request ~= nil and activation ~= nil then return nil,"conflicting Journey source commands; preserved" end
@@ -208,8 +380,14 @@ local function Command(config)
     end
     return value
 end
+
+---@param saved JourneySavedVariables
+---@param registry JourneyErasureRegistry
+---@param request JourneyErasureSelection
+---@return boolean removed
+---@return string? issue
 local function Remove(saved, registry, request)
-    local selected={}
+    local selected={} ---@type table<string, true>
     for _,scope in ipairs(request.scopeIds) do selected[scope]=true end
     local inspect,issue=Inspect(saved,registry,request.targetOwnerEpoch)
     if not inspect then return false,issue end
@@ -218,11 +396,15 @@ local function Remove(saved, registry, request)
         if owner and owner ~= request.targetOwnerEpoch then return false,"Journey erasure scope belongs to another owner; preserved" end
         if not owner and inspect.refs[scope] then return false,"Journey erasure scope ownership is unresolved; preserved" end
     end
-    local updates={}
+    local updates={} ---@type table<string, JourneyCharacterState|false>
     for guid,state in pairs(saved.journals) do
         local nextState,changed=Copy(state),false
+        --- The rows that are not in a selected scope.
+        ---@param value? table<string|number, table>
+        ---@param array? boolean @Keep the result an array without holes.
+        ---@return table
         local function Filter(value,array)
-            local result={}
+            local result={} ---@type table<string|number, table>
             if array then
                 for _,row in ipairs(value or {}) do
                     if type(row)=="table" and selected[row.scopeId] then changed=true else result[#result+1]=row end
@@ -243,8 +425,9 @@ local function Remove(saved, registry, request)
         end
         if state.pendingLoot then nextState.pendingLoot=Filter(state.pendingLoot) end
         if state.pendingGroupLoot then nextState.pendingGroupLoot=Filter(state.pendingGroupLoot) end
+        ---@param field string
         for _,field in ipairs({"observations","logoutSnapshot","bossAttempts"}) do
-            if type(state[field])=="table" and selected[state[field].scopeId] then nextState[field]=nil;changed=true end
+            if type(state[field])=="table" and selected[state[field].scopeId] then nextState --[[@as table<string, table?>]][field]=nil;changed=true end
         end
         local firsts,firstScopes=Copy(state.firsts),Copy(state.firstScopes or {})
         for marker,scope in pairs(firstScopes) do
@@ -252,11 +435,12 @@ local function Remove(saved, registry, request)
         end
         nextState.firsts=firsts
         nextState.firstScopes=state.firstScopes and firstScopes or nil
-        if changed then nextState.firstCount=Count(firsts) end
+        if changed then nextState.firstCount=util:TableCount(firsts) end
         if state.ownerEpoch == request.targetOwnerEpoch then nextState.ownerEpoch=nil;changed=true end
         local empty=changed and #nextState.pending==0 and next(nextState.checkpoints or {})==nil and #(nextState.heartbeats or {})==0 and nextState.dolls==nil and next(nextState.pendingLoot or {})==nil
             and next(nextState.pendingGroupLoot or {})==nil
             and next(firsts)==nil and next(firstScopes)==nil and nextState.observations==nil and nextState.logoutSnapshot==nil and nextState.ownerEpoch==nil
+        ---@param field string
         for field in pairs(nextState) do
             if field~="pending" and field~="checkpoints" and field~="heartbeats" and field~="dolls" and field~="pendingLoot" and field~="pendingGroupLoot" and field~="firsts" and field~="firstScopes" and field~="firstCount" then empty=false end
         end
@@ -271,6 +455,9 @@ local function Remove(saved, registry, request)
 end
 -- A standing list has no sequence, receipt, or replay proof: every load reapplies it, so it must be idempotent.
 -- Only registry-bound scopes are attributable to an owner; unbound rows stay, but the file is always fenced.
+---@param saved? JourneySavedVariables @Untrusted.
+---@param config ClientConfig @Checked anyway.
+---@return boolean changed
 local function Retire(saved,config)
     local list=type(config)=="table" and config.journeyRetiredOwnerEpochs
     if not Dense(list,MAX_RETIRED_OWNER_EPOCHS) or #list==0 or not UUIDValue(config.journeySourceInstallId)
@@ -285,10 +472,11 @@ local function Retire(saved,config)
     if not registry or registry.installId and registry.installId~=config.journeySourceInstallId then return false end
     local activation,changed=config.journeySourceActivation,false
     local activating=type(activation)=="table" and activation.ownerEpoch
+    ---@param epoch string
     for _,epoch in ipairs(list) do
         -- The collecting owner is never retired, even if a faulty list names it.
         if epoch~=config.journeySourceOwnerEpoch and epoch~=activating then
-            local request={targetOwnerEpoch=epoch,scopeIds={}}
+            local request={targetOwnerEpoch=epoch,scopeIds={}} ---@type JourneyErasureSelection
             for scope,owner in pairs(registry.scopes) do
                 if owner==epoch then request.scopeIds[#request.scopeIds+1]=scope end
             end
@@ -310,6 +498,12 @@ local function Retire(saved,config)
     return true
 end
 
+---@param saved? JourneySavedVariables @Untrusted.
+---@param config ClientConfig @Checked anyway.
+---@param catalog? JourneyCatalog @Checked anyway.
+---@return boolean applied
+---@return string? issue
+---@return JourneySavedVariables? saved @The data to keep, when the command was dealt with.
 local function Run(saved,config,catalog)
     if type(config)~="table" or config.journeyErasureRequest==nil and config.journeySourceActivation==nil then return true end
     if not Enabled(config,catalog) then return false,"unsupported Journey erasure protocol; preserved" end
@@ -360,7 +554,7 @@ local function Run(saved,config,catalog)
         for _,epoch in pairs(registry.scopes) do
             if epoch~=command.ownerEpoch then registry.legacyImportFenced=true;break end
         end
-        local active=Copy(command);active.kind=nil
+        local active=Copy(command --[[@as JourneyErasureActivation]]);active.kind=nil -- Its kind is "activate" here.
         if command.requiresErasure then active.requiresErasure=Copy(command.requiresErasure) end
         registry.activation=active
         registry.scopes[command.scopeId]=command.ownerEpoch
@@ -372,17 +566,31 @@ local function Run(saved,config,catalog)
         if inspect.remaining then return Commit(saved,registry,command,fingerprint,"Journey owner still has source data") end
         return Commit(saved,registry,command,fingerprint)
     end
-    local removed,removeIssue=Remove(saved,registry,command)
+    local removed,removeIssue=Remove(saved,registry,command --[[@as JourneyErasureRequest]]) -- The two other kinds returned above.
     return Commit(saved,registry,command,fingerprint,not removed and removeIssue or nil)
 end
 -- The fourth result reports a standing retirement that changed the file; it never affects the command's outcome.
 -- Refresh already marks the export dirty on every load, so callers need not act on it.
+---@param saved? JourneySavedVariables @Untrusted.
+---@param config ClientConfig @Checked anyway.
+---@param catalog? JourneyCatalog @Checked anyway.
+---@return boolean applied
+---@return string? issue
+---@return JourneySavedVariables? saved
+---@return boolean retired
 function erasure.Apply(saved,config,catalog)
     local retired=Retire(saved,config)
     local applied,issue,updated=Run(saved,config,catalog)
     return applied,issue,updated,retired
 end
 
+--- Whether data may be collected into the scope: with this protocol, only into the current activation's.
+---@param saved? JourneySavedVariables @Untrusted.
+---@param config ClientConfig @Checked anyway.
+---@param catalog? JourneyCatalog @Checked anyway.
+---@param scopeId string
+---@return boolean allowed
+---@return string? issue
 function erasure.Scope(saved,config,catalog,scopeId)
     if type(config)=="table" and config.journeyErasureProtocol~=nil and not Enabled(config,catalog) then return false,"unsupported Journey source activation protocol" end
     if not Enabled(config,catalog) then return true end
@@ -391,10 +599,14 @@ function erasure.Scope(saved,config,catalog,scopeId)
     local active=registry and registry.activation
     if not active or active.installId~=config.journeySourceInstallId or active.scopeId~=scopeId
         or active.ownerEpoch~=config.journeySourceOwnerEpoch or active.ticketId~=config.journeySourceActivationTicket
-        or registry.scopes[scopeId]~=active.ownerEpoch then return false,"Journey source ticket is not the current activation" end
+        or registry --[[@as JourneyErasureRegistry]].scopes[scopeId]~=active.ownerEpoch then return false,"Journey source ticket is not the current activation" end
     return true
 end
 
+---@param saved? JourneySavedVariables @Untrusted.
+---@param config ClientConfig @Checked anyway.
+---@param catalog? JourneyCatalog @Checked anyway.
+---@return JourneyErasureActivation? activation @The saved activation, when it is the one the config names.
 function erasure.Current(saved,config,catalog)
     if not Enabled(config,catalog) or type(saved)~="table" or type(saved.erasure)~="table" then return nil end
     local value=saved.erasure
@@ -405,6 +617,12 @@ function erasure.Current(saved,config,catalog)
     return active
 end
 
+--- The packet that echoes the current activation with the state of this load.
+---@param saved JourneySavedVariables @Untrusted; `Current` checks it.
+---@param config ClientConfig @Checked anyway.
+---@param catalog JourneyCatalog @Checked anyway.
+---@param context JourneyErasureLiveContext @Untrusted.
+---@return { version: number, activation: JourneyErasureLiveActivation }? packet
 function erasure.Live(saved,config,catalog,context)
     local active=erasure.Current(saved,config,catalog)
     if not active or type(context)~="table" or type(context.guid)~="string"
@@ -418,7 +636,7 @@ function erasure.Live(saved,config,catalog,context)
         or config.journeyObservationProtocol~=2 or catalog.observationProtocol~=2
         or type(scope)~="table" or scope.id~=active.scopeId or saved.semanticProtocol~=2
         or type(saved.source)~="table" or saved.source.installId~=active.installId) then return nil end
-    local packet=Copy(active)
+    local packet=Copy(active) --[[@as JourneyErasureLiveActivation]]
     packet.guid,packet.loadNonce,packet.occurredAt,packet.worldReadyAt=context.guid,context.loadNonce,context.occurredAt,context.worldReadyAt
     packet.worldCycle,packet.active,packet.collecting=context.worldCycle,context.active,context.collecting
     if config.journeyHistoryOriginProtocol==1 and catalog.historyOriginProtocol==1 and context.observationEpoch~=nil then
@@ -430,12 +648,14 @@ function erasure.Live(saved,config,catalog,context)
     return {version=1,activation=packet}
 end
 
+---@param saved? JourneySavedVariables @Untrusted.
+---@return JourneyErasureExport? export @Nothing when no registry is saved.
 function erasure.Export(saved)
     if type(saved)~="table" or saved.erasure==nil then return nil end
     local registry=Registry(saved)
     if not registry then return {protocol=PROTOCOL,receipts={},unverifiedLegacy=true} end
     local inspect=Inspect(saved,registry)
-    local sequences,receipts={},{}
+    local sequences,receipts={},{} ---@type number[], JourneyErasureReceipt[]
     for sequence in pairs(registry.recent) do sequences[#sequences+1]=sequence end
     table.sort(sequences)
     for _,sequence in ipairs(sequences) do
@@ -445,13 +665,16 @@ function erasure.Export(saved)
             if receipt.kind~="verify" or absent and not absent.unknown and not absent.remaining then receipts[#receipts+1]=receipt end
         end
     end
-    local ownerEpochs={}
+    local ownerEpochs={} ---@type string[]
     if inspect then for owner in pairs(inspect.owners) do ownerEpochs[#ownerEpochs+1]=owner end end
     table.sort(ownerEpochs)
     while #ownerEpochs>MAX_EXPORTED_OWNER_EPOCHS do ownerEpochs[#ownerEpochs]=nil end
     return {protocol=PROTOCOL,installId=registry.installId,highestSequence=registry.highestSequence,retiredThrough=registry.retiredThrough,
         receipts=receipts,ownerEpochs=ownerEpochs,unverifiedLegacy=not inspect or inspect.unknown,activation=registry.activation}
 end
+
+---@param saved? JourneySavedVariables @Untrusted.
+---@return boolean @`false` once legacy markers may no longer migrate to an owner.
 function erasure.LegacyAllowed(saved)
     if type(saved)~="table" or saved.erasure==nil then return true end
     local registry=Registry(saved)

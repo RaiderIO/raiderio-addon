@@ -109,6 +109,8 @@ local function IsModifierKeyDownOrAlwaysExtend()
 end
 
 for k, v in pairs(render.Preset) do
+    ---@diagnostic expect-next-line: cast-type-mismatch
+    ---@cast v number
     render.Preset[k] = function(additional)
         local IsModKeyDown = IsModifierKeyDown
         if k == "Unit" or k == "UnitNoPadding" then

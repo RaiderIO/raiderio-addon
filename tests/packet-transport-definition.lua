@@ -1,5 +1,9 @@
 -- Run from addon root: lua tests/packet-transport-definition.lua (Lua 5.1 and 5.4).
 -- A message that carries its own definition is painted in it; every other message keeps the configured one.
+-- The game offers these as globals.
+floor, ceil, abs, min, max, random = math.floor, math.ceil, math.abs, math.min, math.max, math.random
+format = string.format
+
 local function Bits()
     local api = {}
     function api.band(a, b)
