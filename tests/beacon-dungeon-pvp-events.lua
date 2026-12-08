@@ -43,6 +43,7 @@ hooksecurefunc = noop
 ReloadUI = noop
 unpack = unpack or table.unpack
 format = string.format
+floor, ceil, abs, min, max, random = math.floor, math.ceil, math.abs, math.min, math.max, math.random
 
 local callback = {
     RegisterEvent = function(_, fn, ...)
@@ -58,6 +59,8 @@ local ns = {
     NewModule = function(_, name) local module = {}; modules[name] = module; return module end,
     GetModule = function(_, name) return modules[name] or stub end,
     GetClientConfig = function() return { beaconConfigMarker = 4660 } end,
+    -- The module reads this shared helper from ns.coreutil.
+    coreutil = { issecretvalue = issecretvalue, ReloadUI = ReloadUI },
 }
 -- The module's helper factories (summary, debug, diagnostics) are out of scope here.
 setmetatable(ns, { __index = function(_, key) if key:find("^Create") then return function() return stub end end end })
@@ -77,6 +80,8 @@ LibStub = function()
     }
 end
 
+-- The shared validators always load before this file; the real ones are used.
+assert(loadfile("modules/core/validate.lua"))("RaiderIO", ns)
 assert(loadfile("modules/beacon/beacon.lua"))("RaiderIO", ns)
 local beacon = modules.ClientBeacon
 local enabled, err = pcall(beacon.OnEnable, beacon)

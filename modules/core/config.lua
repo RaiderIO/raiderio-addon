@@ -92,6 +92,9 @@ local callback = ns:GetModule("Callback") ---@type CallbackModule
 ---|"minimapIcon" @`MinimapIconDB` NEW in 10.2.6
 ---|"showTalentBuildsButtonInTalentFrame" @NEW in 12.0.7
 ---|"showTalentBuildsButtonInJournalFrame" @NEW in 12.0.7
+---|"beaconRenderPixels" @Saved only, no default. The beacon's render size as "WIDTHxHEIGHT".
+---|"beaconDiagnostics" @Saved only, no default. The diagnostics report or journal as JSON.
+---|"beaconDiagnosticsPending" @Saved only, no default. `BeaconDiagnosticsPending`.
 
 -- fallback saved variables
 ---@class FallbackConfig
@@ -165,6 +168,9 @@ local fallbackMetatable = {
 
 -- the global saved variables table used when setting up fresh installations
 ---@class RaiderIOConfig : FallbackConfig
+---@field public beaconRenderPixels? string @Saved only. The beacon's render size as "WIDTHxHEIGHT".
+---@field public beaconDiagnostics? string @Saved only. The diagnostics report or journal as JSON.
+---@field public beaconDiagnosticsPending? BeaconDiagnosticsPending @Saved only. The diagnostics request.
 RaiderIO_Config = setmetatable({}, fallbackMetatable)
 
 local function OnPlayerLogin()

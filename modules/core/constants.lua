@@ -43,6 +43,12 @@ local IS_RETAIL = ns.coreutil.IS_RETAIL
 ---@field public CLIENT_RECENT_CHARACTERS table<string, RecentCharacterCollection>
 ---@field public CLIENT_COLORS table<number, ScoreColor>
 ---@field public CLIENT_CONFIG ClientConfig
+---@field public CLIENT_JOURNEY_CATALOG? JourneyCatalog @The catalog the database file supplied, when there is one.
+---@field public CLIENT_JOURNEY_RECEIPTS? table<string, boolean|string> @Untrusted. The records the desktop admitted or dropped, by receipt key.
+---@field public CLIENT_JOURNEY_OBSERVATION_RECEIPTS? table<string, number> @Untrusted. The observation revision the desktop has, by observation key.
+---@field public CLIENT_JOURNEY_HEARTBEAT_RECEIPTS? table<string, boolean> @Untrusted. By scope and heartbeat ID.
+---@field public CLIENT_JOURNEY_SOURCE_RECEIPTS? JourneySourceReceipt[] @Untrusted.
+---@field public CLIENT_JOURNEY_LEGACY_CLAIM_RECEIPTS? table<string, boolean> @Untrusted. The legacy pages the desktop confirmed, by page ID.
 ---@field public GUILD_BEST_DATA table<string, GuildCollection>
 ---@field public REPLAYS Replay[]
 ---@field public EXPANSION number @The currently accessible expansion to the playerbase

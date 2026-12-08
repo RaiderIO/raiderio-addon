@@ -7,6 +7,8 @@ local now
 
 local function globals()
     WOW_PROJECT_ID, WOW_PROJECT_CAMELOT = 18, 18
+    floor, ceil, abs, min, max, random = math.floor, math.ceil, math.abs, math.min, math.max, math.random
+    format = string.format
     IsBetaBuild = function() return false end
     IsTestBuild = function() return false end
     IsPublicTestClient = function() return false end
@@ -19,6 +21,9 @@ local function globals()
     C_Map = { GetBestMapForUnit = function() return 1411 end }
     GetInstanceInfo = function() return "Durotar", "none", 0 end
     CombatLogGetCurrentEventInfo = function() end
+    -- Every client has C_Timer; these tests never advance time, so timers and tickers never fire.
+    C_Timer = { After = function() end, NewTicker = function() return { Cancel = function() end } end }
+    C_QuestLog = {}
 end
 
 -- Loads gamedata.lua like the client does; returns a kill function and a settings-saved trigger.
@@ -35,6 +40,22 @@ local function load(saved, acks)
     }
     local collector
     local ns = { CLIENT_CONFIG = { enableGameDataCollection = true, gameDataAcks = acks } }
+    -- The shared helpers and the Safety boundary always load before gamedata; pass-through stand-ins.
+    ns.coreutil = {
+        issecretvalue = function() return false end,
+        CombatLogGetCurrentEventInfo = CombatLogGetCurrentEventInfo,
+        GetInteger = function(value, minimum, maximum)
+            if type(value) ~= "number" or value < minimum or value > maximum or value ~= math.floor(value) then return end
+            return value
+        end,
+    }
+    ns.Safety = {
+        GuardCallback = function(_, module) return module end,
+        Timers = function() return C_Timer end,
+        Hooks = function() return hooksecurefunc end,
+        CanRegisterEvent = function() return true end,
+        GuardLifecycle = function() end,
+    }
     function ns:GetClientConfig() return self.CLIENT_CONFIG end
     function ns:NewModule()
         collector = { enabled = false }
@@ -56,6 +77,8 @@ local function load(saved, acks)
         if name == "Callback" then return callback end
         return { IsEnabled = function() return true end }
     end
+    -- The shared validators always load before this file; the real ones are used.
+    assert(loadfile("modules/core/validate.lua"))("RaiderIO", ns)
     assert(loadfile("modules/misc/gamedata.lua"))("RaiderIO", ns)
     collector:OnLoad()
     local spawn = 0

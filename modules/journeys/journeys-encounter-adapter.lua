@@ -1,87 +1,125 @@
+-- dependencies: safety, coreutil, validate, module, callback
+
 local ns = select(2, ...) ---@class ns @The addon namespace.
 
+---@class JourneyEncounterAdapterPendingRoster @What the roster episode needs once the encounter episode has started.
+---@field public snapshot? JourneyRosterReaderSnapshot @The roster read at the start.
+---@field public origin JourneyEncounterEpisodesClock @The clocks at the start.
+---@field public criteria table<string, JourneyMemoryPolicySection> @The criteria of the memory policy.
+
 -- Translate guarded encounter events into the pure, bounded Journey episode engine.
+---@class JourneyEncounterAdapter
 local owner = {}
 ns.JourneyEncounterAdapter = owner
 local MAX_TECHNICAL_ID = 0xffffffff
+---@type WowEvent[]
 local EVENTS = {
     "PLAYER_LOGIN", "PLAYER_LOGOUT", "PLAYER_ENTERING_WORLD", "PLAYER_LEAVING_WORLD",
     "LOADING_SCREEN_ENABLED", "LOADING_SCREEN_DISABLED", "ZONE_CHANGED", "ZONE_CHANGED_INDOORS",
     "ZONE_CHANGED_NEW_AREA", "PLAYER_DEAD", "ENCOUNTER_START", "ENCOUNTER_END",
     "DUEL_REQUESTED", "DUEL_TO_THE_DEATH_REQUESTED", "DUEL_INBOUNDS", "DUEL_OUTOFBOUNDS", "DUEL_FINISHED",
 }
-local function Known(value)
-    return type(issecretvalue) ~= "function" or not issecretvalue(value)
-end
+
+local Known = ns.validate.IsKnown
+
+--- Calls a game API that may be missing or may fail.
+---@generic A, B
+---@param fn? fun(...: any): A?, B?
+---@param ... any
+---@return A? first @Both are nil when the API is missing, failed, or answered a secret value.
+---@return B? second
 local function Read(fn, ...)
     if type(fn) ~= "function" then return nil end
     local ok, a, b = pcall(fn, ...)
     if ok and Known(a) and Known(b) then return a, b end
 end
+
+---@guard value is number
+---@param value any
+---@return boolean @`true` for a readable finite number from 0.
 local function Number(value)
     return Known(value) and type(value) == "number" and value == value and value >= 0
         and value < math.huge
 end
+
+---@guard value is number
+---@param value any
+---@return boolean @`true` for a readable whole number from 0.
 local function Integer(value)
-    return Number(value) and value <= 9007199254740991 and value == math.floor(value)
+    return Number(value) and value <= 9007199254740991 and value == floor(value)
 end
+
+---@return ClientBeaconModule? beacon @Nil when the namespace and the module registry disagree about it.
 local function Beacon()
     local direct = ns.ClientBeacon
     local registered = Read(ns.GetModule, ns, "ClientBeacon", true)
     if direct and registered and direct ~= registered then return nil end
     return direct or registered
 end
+
+---@return JourneyEncounterEpisodesClock? clock @Nil when either clock is unreadable.
 local function Clock()
     local precise, server = Read(GetTimePreciseSec), Read(GetServerTime)
     if not Number(precise) or not Integer(server) or server < 1 then return nil end
     return { preciseSeconds = precise, serverSeconds = server }
 end
 
-local frame = type(CreateFrame) == "function" and CreateFrame("Frame") or nil
-if frame and ns.Safety then ns.Safety.GuardFrame("journey-episodes", frame) end
+local frame = CreateFrame("Frame")
+if ns.Safety then ns.Safety.GuardFrame("journey-episodes", frame) end
 local C_Timer = ns.Safety and ns.Safety.Timers("journey-episodes") or C_Timer
-local engine, context, sourceOwner, sourceObservationOffer, sourceMarker
+-- The encounter episode, what it is bound to, and the beacon and offer it was started under.
+local engine, context, sourceOwner, sourceObservationOffer, sourceMarker ---@type JourneyEncounterEpisodesEngine?, JourneyEncounterEpisodesContext?, ClientBeaconModule?, number?, number?
 local eventsReady, callbackReady = false, false
 local playerDeathObserved = false
-local ROSTER_EVENTS = { "GROUP_ROSTER_UPDATE", "UNIT_HEALTH", "UNIT_FLAGS", "UNIT_CONNECTION" }
-local roster, rosterOrigin, nextRoster, terminalRoster
-local rosterEventsReady, engineProtocol = false, nil
+local ROSTER_EVENTS = { "GROUP_ROSTER_UPDATE", "UNIT_HEALTH", "UNIT_FLAGS", "UNIT_CONNECTION" } ---@type WowEvent[]
+-- The roster episode that runs alongside a protocol 2 encounter episode.
+local roster, rosterOrigin, nextRoster, terminalRoster ---@type JourneyRosterEpisodesEngine?, JourneyEncounterEpisodesClock?, JourneyEncounterAdapterPendingRoster?, JourneyRosterReaderSnapshot?
+local rosterEventsReady, engineProtocol = false, nil ---@type boolean, number?
+
+--- Registers or unregisters the roster events.
+---@param active boolean
+---@return boolean ready @`false` when the game refused an event.
 local function RosterEvents(active)
     local ready = true
     for _, event in ipairs(ROSTER_EVENTS) do
         if active then
-            local ok, accepted = pcall(frame.RegisterEvent, frame, event)
-            if not ok or accepted == false or type(frame.IsEventRegistered) == "function"
-                and Read(frame.IsEventRegistered, frame, event) ~= true then ready = false end
-        elseif type(frame.UnregisterEvent) == "function" then
-            pcall(frame.UnregisterEvent, frame, event)
+            if not ns.coreutil.FrameRegisterEvent(frame, event)
+                or Read(frame.IsEventRegistered, frame, event) ~= true then ready = false end
+        else
+            ns.coreutil.FrameUnregisterEvent(frame, event)
         end
     end
     return ready
 end
+
+--- Drops the roster episode and stops listening for roster changes.
 local function ClearRoster()
     if roster then roster.Cancel() end
     roster, rosterOrigin, nextRoster, terminalRoster = nil, nil, nil, nil
     RosterEvents(false)
 end
+
+---@return JourneyRosterReaderSnapshot? snapshot
 local function RosterRead()
-    local reader = ns.JourneyRosterReader
-    if type(reader) == "table" and type(reader.Read) == "function" then return Read(reader.Read) end
+    return Read(ns.JourneyRosterReader.Read)
 end
 -- Health events can arrive hundreds of times a second in a large pull, and each read walks the whole
 -- group. Read at most this often, plus once after a burst so the last change is still seen.
 local ROSTER_MIN_READ_SECONDS = 0.25
-local BURST_ROSTER_EVENTS = { UNIT_HEALTH = true, UNIT_FLAGS = true, UNIT_CONNECTION = true }
-local lastRosterReadAt, rosterFlushPending
+local BURST_ROSTER_EVENTS = { UNIT_HEALTH = true, UNIT_FLAGS = true, UNIT_CONNECTION = true } ---@type table<string, true>
+local lastRosterReadAt, rosterFlushPending ---@type number?, boolean?
+
 local function ObserveRoster()
     if roster and engine and engine.IsActive() then
         lastRosterReadAt = Read(GetTime)
         roster.Observe(RosterRead(), true)
     end
 end
+
+---@return boolean held @`true` when this event is too soon after the last read. One read follows the burst.
 local function RosterBurstHeld()
     local now = Read(GetTime)
-    if not lastRosterReadAt or type(now) ~= "number" or now - lastRosterReadAt >= ROSTER_MIN_READ_SECONDS then
+    if type(lastRosterReadAt) ~= "number" or type(now) ~= "number" or now - lastRosterReadAt >= ROSTER_MIN_READ_SECONDS then
         return false
     end
     if not rosterFlushPending and type(C_Timer) == "table" and type(C_Timer.After) == "function" then
@@ -96,52 +134,41 @@ local function RosterBurstHeld()
     end
     return true
 end
+
+---@return boolean ready @`false` when the game refused an event.
 local function RegisterEvents()
-    if not frame then return false end
     frame:UnregisterAllEvents()
     local ready = true
     for _, event in ipairs(EVENTS) do
-        local ok, accepted = pcall(frame.RegisterEvent, frame, event)
-        if not ok or accepted == false then ready = false end
-        if type(frame.IsEventRegistered) == "function" and Read(frame.IsEventRegistered, frame, event) ~= true then
+        if not ns.coreutil.FrameRegisterEvent(frame, event)
+            or Read(frame.IsEventRegistered, frame, event) ~= true then
             ready = false
         end
     end
-    if type(frame.UnregisterEvent) == "function" then
-        rosterEventsReady = RosterEvents(true)
-        RosterEvents(false)
-    end
+    rosterEventsReady = RosterEvents(true)
+    RosterEvents(false)
     return ready
 end
 
+---@return number? protocol @`1` or `2` when the desktop offers encounter episodes and everything they need is present.
 function owner.GetProtocol()
     local config, journal, beacon, episodes = ns.CLIENT_CONFIG, ns.JourneyJournal, Beacon(), ns.JourneyEncounterEpisodes
     local protocol = config and config.journeyEncounterProtocol
-    if not frame or not eventsReady or not config or (protocol ~= 1 and protocol ~= 2)
+    if not eventsReady or not config or (protocol ~= 1 and protocol ~= 2)
         or config.enableJourneyMetadata ~= true or config.enableJourneys ~= true or config.enableClientBeacon ~= true
         or type(config.journeyMetadataScope) ~= "table"
-        or type(GetBuildInfo) ~= "function" or type(GetInstanceInfo) ~= "function"
-        or type(GetTimePreciseSec) ~= "function" or type(GetServerTime) ~= "function"
-        or type(UnitGUID) ~= "function" or type(GetDuelerInfo) ~= "function"
-        or type(journal) ~= "table" or type(journal.EncounterEpisodeReady) ~= "function"
-        or type(journal.EncounterEpisodeContext) ~= "function"
-        or type(journal.EncounterEpisodeAllowed) ~= "function" or type(journal.EncounterEpisodeInstanceMatches) ~= "function"
-        or type(journal.DeliverJourneyEncounterEpisode) ~= "function" or type(journal.DiscardJourneyEncounterEpisode) ~= "function"
-        or type(episodes) ~= "table" or type(episodes.New) ~= "function"
-        or type(beacon) ~= "table" or type(beacon.IsEnabled) ~= "function"
-        or type(beacon.CanObserveJourneyCombat) ~= "function" then
+        or type(ns.coreutil.GetDuelerInfo) ~= "function"
+        or type(beacon) ~= "table" then
         return nil
     end
-    if protocol == 2 and (type(journal.EncounterEpisodeProtocol) ~= "function"
-        or Read(journal.EncounterEpisodeProtocol) ~= 2 or type(episodes.SupportsProtocol) ~= "function"
-        or Read(episodes.SupportsProtocol, 2) ~= true
-        or not rosterEventsReady or type(frame.UnregisterEvent) ~= "function"
-        or type(ns.JourneyRosterEpisodes) ~= "table" or type(ns.JourneyRosterEpisodes.ToEvidence) ~= "function"
-        or type(ns.JourneyRosterEpisodes.ValidateEvidence) ~= "function"
-        or type(ns.JourneyRosterReader) ~= "table" or Read(ns.JourneyRosterReader.Supported) ~= true) then return nil end
+    if protocol == 2 and (Read(journal.EncounterEpisodeProtocol) ~= 2 or Read(episodes.SupportsProtocol, 2) ~= true
+        or not rosterEventsReady) then return nil end
     return journal.EncounterEpisodeReady() and Read(beacon.IsEnabled, beacon) == true and protocol or nil
 end
 
+--- Ends the encounter and roster episodes and forgets their source.
+---@param reason JourneyEncounterEpisodesReason
+---@param emit boolean @`true` to send an `abandoned` packet for an active episode first.
 local function Discard(reason, emit)
     if engine and engine.IsActive() and emit == true then
         terminalRoster = roster and RosterRead() or nil
@@ -158,6 +185,7 @@ local function Discard(reason, emit)
     ClearRoster()
 end
 
+---@return boolean current @Whether the beacon, protocol and offers are still the ones the episode started under.
 local function CurrentSource()
     local beacon = Beacon()
     local protocol = owner.GetProtocol()
@@ -167,6 +195,7 @@ local function CurrentSource()
             and ns.CLIENT_CONFIG.beaconConfigMarker == sourceMarker)
 end
 
+--- Creates the engine. Its sink adds roster evidence to a terminal packet and hands every packet to the journal.
 local function NewEngine()
     local episodes, journal = ns.JourneyEncounterEpisodes, ns.JourneyJournal
     local protocol = owner.GetProtocol()
@@ -174,13 +203,12 @@ local function NewEngine()
     engine = episodes.New(function(packet, episodeClock)
         local terminal = packet.phase == "ended" or packet.phase == "abandoned"
         if engineProtocol == 2 and terminal then
-            local success
+            local success ---@type boolean?
             if packet.phase == "ended" then success = packet.encounterEndSuccess end
             local result = roster and roster.Finish(success, terminalRoster, true)
             packet.roster = result and ns.JourneyRosterEpisodes.ToEvidence(result, packet, rosterOrigin) or { observed = false }
         end
-        local ok, accepted = pcall(journal.DeliverJourneyEncounterEpisode, packet, episodeClock)
-        if not ok or accepted ~= true then
+        if journal.DeliverJourneyEncounterEpisode(packet, episodeClock) ~= true then
             if journal.MemoryObservationRequested and journal.MemoryObservationRequested() then
                 journal.CloseMemoryObservation("interrupted", "transport", episodeClock)
             end
@@ -191,7 +219,8 @@ local function NewEngine()
         if engineProtocol == 2 and packet.phase == "started" and nextRoster then
             local pending = nextRoster
             nextRoster = nil
-            local binding = episodes.CopyContext(packet)
+            -- The engine built the packet from a checked context, so the copy succeeds.
+            local binding = episodes.CopyContext(packet) --[[@as JourneyEncounterEpisodesContext]]
             binding.episodeId, binding.criteria = packet.episodeId, pending.criteria
             roster = ns.JourneyRosterEpisodes.New()
             rosterOrigin = pending.origin
@@ -208,6 +237,7 @@ local function NewEngine()
     end, protocol)
 end
 
+---@param clock? JourneyEncounterEpisodesClock
 local function ObserveInstance(clock)
     if engine and engine.IsActive() and context
         and not ns.JourneyJournal.EncounterEpisodeInstanceMatches(context) then
@@ -219,6 +249,10 @@ local function ObserveInstance(clock)
     end
 end
 
+--- The arguments of `ENCOUNTER_START`, which may be secret.
+---@param encounterId? number
+---@param _? string
+---@param difficultyId? number
 local function OnEncounterStart(encounterId, _, difficultyId)
     if not CurrentSource() then
         Discard("source-ended", true)
@@ -267,7 +301,8 @@ local function OnEncounterStart(encounterId, _, difficultyId)
         end
         nextRoster = { snapshot = snapshot, origin = clock, criteria = policy.criteria }
     end
-    if not engine.Begin(nextContext, clock) then
+    -- `NewEngine` set the engine when there was none.
+    if not engine --[[@as JourneyEncounterEpisodesEngine]].Begin(nextContext, clock) then
         context, sourceOwner = nil, nil
         ns.JourneyJournal.DiscardJourneyEncounterEpisode()
     else
@@ -276,6 +311,11 @@ local function OnEncounterStart(encounterId, _, difficultyId)
     end
 end
 
+--- The arguments of `ENCOUNTER_END`, which may be secret.
+---@param encounterId? number
+---@param _? string|number
+---@param difficultyId? number
+---@param success? number @`1` for a kill.
 local function OnEncounterEnd(encounterId, _, difficultyId, _, success)
     if not engine or not engine.IsActive() or not context then return end
     if not CurrentSource() then
@@ -307,11 +347,16 @@ end
 
 -- Source checks bound detection latency only; they do not assert missed-event or gameplay completeness.
 local OBSERVATION_SOURCE_CHECK_SECONDS = 0.25
-local observationElapsed, observationSuspended, observationFightId = 0, false, nil
+local observationElapsed, observationSuspended, observationFightId = 0, false, nil ---@type number, boolean, number|true|nil
+
 local function ObservationRequested()
     local journal = ns.JourneyJournal
     return journal and journal.MemoryObservationRequested and journal.MemoryObservationRequested()
 end
+
+---@param status "clean"|"interrupted"
+---@param reason string
+---@param clock? JourneyEncounterEpisodesClock
 local function CloseObservation(status, reason, clock)
     local journal = ns.JourneyJournal
     if journal and journal.CloseMemoryObservation then journal.CloseMemoryObservation(status, reason, clock) end
@@ -324,8 +369,9 @@ if ns.Safety then
         Discard("source-ended", true)
     end)
 end
+
+---@return boolean subscribed @Whether every event this adapter needs is still registered.
 local function ObservationSubscriptions()
-    if type(frame.IsEventRegistered) ~= "function" then return false end
     for _, event in ipairs(EVENTS) do
         if Read(frame.IsEventRegistered, frame, event) ~= true then return false end
     end
@@ -336,18 +382,16 @@ local function ObservationSubscriptions()
     end
     return true
 end
+
+---@return boolean? inEncounter @Nil when this client cannot tell.
 local function EncounterInProgress()
-    local api = C_InstanceEncounter
-    local query
-    if api == nil or type(api) == "table" and api.IsEncounterInProgress == nil then
-        query = IsEncounterInProgress
-    elseif type(api) == "table" then
-        query = api.IsEncounterInProgress
-    end
-    -- An existing namespaced query owns its result, including errors or secret/unreadable values.
-    local value = Read(query)
+    -- The query owns its result, including errors or secret/unreadable values.
+    local value = Read(C_InstanceEncounter.IsEncounterInProgress)
     if type(value) == "boolean" then return value end
 end
+
+---@param starting? boolean @`true` for the event that starts an encounter.
+---@return boolean observing
 local function CheckObservation(starting)
     local journal = ns.JourneyJournal
     if not ObservationRequested() then
@@ -362,12 +406,12 @@ local function CheckObservation(starting)
         return false
     end
     local inEncounter = EncounterInProgress()
-    local reason
+    local reason ---@type string?
     if inEncounter == nil then reason = "unsupported"
     elseif inEncounter and not starting and not (engine and engine.IsActive()) then reason = "uncertainty"
     elseif owner.GetProtocol() ~= 2 then reason = "source-ended"
     elseif not ObservationSubscriptions() then reason = "unsupported"
-    elseif Read(Beacon().CanObserveJourneyCombat, Beacon()) ~= true then reason = "duel" end
+    elseif Read(Beacon() --[[@as ClientBeaconModule]].CanObserveJourneyCombat, Beacon()) ~= true then reason = "duel" end
     if reason then
         CloseObservation("interrupted", reason, clock)
         observationSuspended = true
@@ -386,6 +430,8 @@ local function CheckObservation(starting)
     return true
 end
 
+---@param _ Frame
+---@param elapsed number
 local function ObservationUpdate(_, elapsed)
     if not ObservationRequested() or not Number(elapsed) then return end
     observationElapsed = observationElapsed + elapsed
@@ -394,10 +440,15 @@ local function ObservationUpdate(_, elapsed)
         CheckObservation()
     end
 end
+
+--- Runs the source check on every frame only while the desktop requests memory observation.
 local function ConfigureObservationUpdate()
-    if frame then frame:SetScript("OnUpdate", ObservationRequested() and ObservationUpdate or nil) end
+    frame:SetScript("OnUpdate", ObservationRequested() and ObservationUpdate or nil)
 end
 
+---@param _ Frame
+---@param event WowEvent
+---@param ... any
 local function OnEvent(_, event, ...)
     if event == "PLAYER_LOGIN" then
         observationSuspended = false
@@ -466,14 +517,12 @@ local function OnEvent(_, event, ...)
     end
 end
 
-if frame then
-    frame:SetScript("OnEvent", OnEvent)
-    ConfigureObservationUpdate()
-end
+frame:SetScript("OnEvent", OnEvent)
+ConfigureObservationUpdate()
 eventsReady = RegisterEvents()
 local callback = ns.GetModule and ns:GetModule("Callback", true)
 if callback and ns.Safety then callback = ns.Safety.GuardCallback("journey-episodes", callback) end
-if callback and type(callback.RegisterEvent) == "function" then
+if callback then
     local function OnSettingsChanged()
         ConfigureObservationUpdate()
         CloseObservation("interrupted", "source-ended", Clock())
@@ -486,7 +535,7 @@ if callback and type(callback.RegisterEvent) == "function" then
             Discard("source-ended", false)
         end
     end
-    callbackReady = pcall(callback.RegisterEvent, callback, OnSettingsChanged,
-        "RAIDERIO_CONFIG_READY", "RAIDERIO_SETTINGS_SAVED")
+    callback:RegisterEvent(OnSettingsChanged, "RAIDERIO_CONFIG_READY", "RAIDERIO_SETTINGS_SAVED")
+    callbackReady = true
 end
 if not callbackReady then eventsReady = false end

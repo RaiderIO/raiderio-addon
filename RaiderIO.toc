@@ -84,15 +84,14 @@ locale/zhCN.lua [AllowLoadTextLocale zhCN]
 locale/zhTW.lua [AllowLoadTextLocale zhTW]
 
 modules/core/utf8.lua
+modules/core/coreutil.lua
+modules/core/validate.lua
 
 modules/beacon/beacon-diagnostic-graphics.lua
 modules/beacon/beacon-diagnostics.lua
-modules/misc/character-observations.lua
 modules/beacon/beacon-debug.lua
 modules/beacon/beacon-summary.lua
-modules/misc/activity-telemetry.lua
 
-modules/core/coreutil.lua
 modules/core/constants.lua
 modules/core/data.lua
 modules/core/module.lua
@@ -118,6 +117,7 @@ modules/core/replay.lua [AllowLoadGameType standard]
 modules/core/search.lua
 modules/core/dropdown.lua
 modules/core/rwf.lua [AllowLoadGameType standard]
+modules/misc/activity-telemetry.lua
 modules/core/combatlog.lua
 modules/core/serverlog.lua
 modules/core/talentbuilds.lua [AllowLoadGameType standard]
@@ -126,6 +126,7 @@ modules/core/shortcuts.lua
 # modules/core/tests.lua
 modules/core/public.lua
 
+modules/misc/character-observations.lua
 modules/beacon/beacon.lua
 db/db_client_journey_catalog.lua
 db/db_client_journey_receipts.lua

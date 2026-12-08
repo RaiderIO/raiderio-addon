@@ -1510,15 +1510,39 @@ function util:TableMapConcat(tbl, func, delim)
     return table.concat(temp, delim)
 end
 
----@generic T
----@param tbl T[]
----@return T[]
+---@generic T : table
+---@param tbl T
+---@return T
 function util:TableCopy(tbl)
     local temp = {}
     for k, v in pairs(tbl) do
         temp[k] = v
     end
     return temp
+end
+
+---@generic T : table
+---@param tbl T
+---@return T
+function util:TableDeepCopy(tbl)
+    local temp = {}
+    for k, v in pairs(tbl) do
+        if type(v) == "table" then
+            v = util:TableDeepCopy(v)
+        end
+        temp[k] = v
+    end
+    return temp
+end
+
+---@param tbl table
+---@return number
+function util:TableCount(tbl)
+    local count = 0
+    for _ in pairs(tbl) do
+        count = count + 1
+    end
+    return count
 end
 
 ---@generic T

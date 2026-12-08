@@ -181,10 +181,12 @@ function ns:GetModules()
     return ordered
 end
 
----@generic T extends Module
----@param id string @Unique module ID reference.
+---@generic T : Module
+---@param id `T`Module @Unique module ID reference.
 ---@param silent? boolean @Ommit to throw if module doesn't exists.
 ---@return T
+---@overload fun(self: ns, id: `T`Module, silent: false): T
+---@overload fun(self: ns, id: `T`Module, silent: true|boolean): T?
 function ns:GetModule(id, silent)
     assert(type(id) == "string", "Raider.IO Module expects GetModule(id) where id is a string.")
     for _, module in pairs(modules) do
@@ -192,6 +194,5 @@ function ns:GetModule(id, silent)
             return module
         end
     end
-    ---@diagnostic expect-next-line: missing-return
     assert(silent, format("Raider.IO Module expects GetModule(\"%s\") but the module doesn't exist and the silent flag is not set.", tostring(id)))
 end
