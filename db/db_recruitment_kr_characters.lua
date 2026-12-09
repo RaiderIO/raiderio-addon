@@ -2,10 +2,10 @@
 -- Copyright (c) 2026 by RaiderIO, Inc.
 -- All rights reserved.
 --
-local provider={name=...,data=3,region="kr",date="2026-10-24T07:00:33Z",numCharacters=34205,db={}}
+local provider={name=...,data=3,region="kr",date="2026-12-09T06:59:09Z",numCharacters=20120,db={}}
 local F
 
-F = function() provider.db["아즈샤라"]={0,"Nightworkers"} end F()
+F = function() provider.db["아즈샤라"]={0,"아기딜러","아기배추","아기베어"} end F()
 
 F = nil
 RaiderIO.AddProvider(provider)
