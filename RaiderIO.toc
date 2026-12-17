@@ -46,18 +46,18 @@ db/db_forever_client_replays.lua [AllowLoadGameType camelot][ExcludeLoadGameType
 db/db_forever_dungeons.lua [AllowLoadGameType camelot][ExcludeLoadGameType standard, classic]
 
 db/db_client_recent_characters.lua [AllowLoadGameType camelot, standard][ExcludeLoadGameType classic]
-db/db_dungeons.lua [AllowLoadGameType camelot, standard][ExcludeLoadGameType classic]
 db/db_realms.lua [AllowLoadGameType camelot, standard][ExcludeLoadGameType classic]
 db/db_regions.lua [AllowLoadGameType camelot, standard][ExcludeLoadGameType classic]
-db/db_score_stats.lua [AllowLoadGameType camelot, standard][ExcludeLoadGameType classic]
-db/db_score_tiers_prev.lua [AllowLoadGameType camelot, standard][ExcludeLoadGameType classic]
-db/db_score_tiers.lua [AllowLoadGameType camelot, standard][ExcludeLoadGameType classic]
-db/db_talent_builds.lua [AllowLoadGameType camelot, standard][ExcludeLoadGameType classic]
-db/db_titles.lua [AllowLoadGameType camelot, standard][ExcludeLoadGameType classic]
 
 db/db_client_characters.lua [AllowLoadGameType standard]
 db/db_client_guilds.lua [AllowLoadGameType standard]
 db/db_client_replays.lua [AllowLoadGameType standard]
+db/db_dungeons.lua [AllowLoadGameType standard]
+db/db_score_stats.lua [AllowLoadGameType standard]
+db/db_score_tiers_prev.lua [AllowLoadGameType standard]
+db/db_score_tiers.lua [AllowLoadGameType standard]
+db/db_talent_builds.lua [AllowLoadGameType standard]
+db/db_titles.lua [AllowLoadGameType standard]
 
 modules/misc/safety.lua
 libs/LibStub/LibStub.lua

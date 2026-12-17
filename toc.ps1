@@ -122,19 +122,19 @@ $dbGroups = @(
 	) }
 	@{ Directive = $onlyForeverAndRetail; Files = @(
 		"db_client_recent_characters"
-		"db_dungeons"
 		"db_realms"
 		"db_regions"
-		"db_score_stats"
-		"db_score_tiers_prev"
-		"db_score_tiers"
-		"db_talent_builds"
-		"db_titles"
 	) }
 	@{ Directive = $onlyRetail; Files = @(
 		"db_client_characters"
 		"db_client_guilds"
 		"db_client_replays"
+		"db_dungeons"
+		"db_score_stats"
+		"db_score_tiers_prev"
+		"db_score_tiers"
+		"db_talent_builds"
+		"db_titles"
 	) }
 )
 
@@ -254,6 +254,8 @@ $clientPlaceholderFiles = @(
 	"db_client_characters"
 	"db_client_guilds"
 	"db_client_replays"
+	"db_client_journey_catalog"
+	"db_client_journey_receipts"
 	"db_era_client_characters"
 	"db_era_client_guilds"
 	"db_era_client_replays"
