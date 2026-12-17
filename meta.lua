@@ -136,6 +136,23 @@ ColorPickerFrame = nil
 ---@type Slider?
 OpacitySliderFrame = nil
 
+-- Forever and Classic only.
+---@type Frame
+LFGBrowseSearchEntryTooltip = nil
+
+-- Forever only.
+---@type Frame & { ScrollBox: table }
+LFGWhoListFrame = nil
+
+---@type Frame & { WhoListingTab?: Frame }
+LFGParentFrame = nil
+
+---@type Frame & { ScrollBox?: table }
+WhoFrame = nil
+
+---@type Frame
+WhoListScrollFrame = nil
+
 --
 -- MARK: Units and the player
 --

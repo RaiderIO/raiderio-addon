@@ -118,8 +118,6 @@
         "WHISPER_LEADER",
         "WHO_LIST_FORMAT",
         "WHO_LIST_GUILD_FORMAT",
-        "WhoFrame",
-        "WhoListScrollFrame",
         "WorldFrame"
     ]
 }

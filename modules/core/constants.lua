@@ -13,6 +13,8 @@ local IS_RETAIL = ns.coreutil.IS_RETAIL
 
 ---@alias FactionNumber 1|2|3 @`1` (alliance), `2` (horde), `3` (neutral)
 
+---@alias ForeverRuleset "hardcore"|"pvp-rp"|"pvp"|"rp"|"normal"
+
 ---@class ns
 ---@field public DUNGEONS? Dungeon[]
 ---@field public dungeons? Dungeon[] @DEPRECATED

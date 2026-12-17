@@ -129,7 +129,7 @@ local provider = {
 
 local ns = { PROVIDER_DATA_TYPE = { MythicKeystone = 1, Raid = 2, Recruitment = 3, PvP = 4 } }
 -- the addon's own reading of a ruleset from text, with the player's ruleset stubbed
-local util = load51("local util = {}\n" .. section(read("modules/core/util.lua"), "---@type table<string, \"hardcore\"", "---- The ruleset a Forever character plays on") .. "\nreturn util")()
+local util = load51("local util = {}\n" .. section(read("modules/core/util.lua"), "local FOREVER_RULESET_SLUGS", "-- The ruleset a Forever character plays on") .. "\nreturn util")()
 local SearchForBucketByName, UnpackRaidData = load51(chunk)(ns, util, true)
 
 ---@param realm? string @A unit's internal realm or a searched ruleset; neither picks the bucket.

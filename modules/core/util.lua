@@ -1216,8 +1216,8 @@ function util:EncodeURIComponent(text)
     return (text:gsub("[^%w%-_%.~]", encodeURIComponent))
 end
 
---- Forever profiles use a ruleset slug; internal realm names are not public realms.
----@return "hardcore"|"pvp-rp"|"pvp"|"rp"|"normal"|nil
+-- Forever profiles use a ruleset slug; internal realm names are not public realms.
+---@return ForeverRuleset?
 local function GetForeverProfileRealmSlug()
     local C_GameRules = C_GameRules ---@type { IsHardcoreActive?: (fun(): boolean), IsGameRuleActive?: (fun(gameRule: Enum.GameRule): boolean) }?
     local EnumGameRule = Enum and Enum.GameRule ---@type { PvPRuleset?: number, RPRuleset?: number }?
@@ -1241,7 +1241,7 @@ local function GetForeverProfileRealmSlug()
     return rp and "rp" or "normal"
 end
 
----@type table<string, "hardcore"|"pvp-rp"|"pvp"|"rp"|"normal"|nil>
+---@type table<string, ForeverRuleset?>
 local FOREVER_RULESET_SLUGS = {
     normal = "normal",
     pvp = "pvp",
@@ -1254,7 +1254,7 @@ local FOREVER_RULESET_SLUGS = {
 }
 
 ---@param text? string @A ruleset as the site writes it, with or without its region: `pvp-rp`, `PvP RP` or `US-PVP`.
----@return "hardcore"|"pvp-rp"|"pvp"|"rp"|"normal"|nil @`nil` unless the text names a ruleset.
+---@return ForeverRuleset? @`nil` unless the text names a ruleset.
 function util:GetForeverRulesetSlugFromText(text)
     if type(text) ~= "string" then
         return
@@ -1263,9 +1263,9 @@ function util:GetForeverRulesetSlugFromText(text)
     return FOREVER_RULESET_SLUGS[text] or FOREVER_RULESET_SLUGS[text:gsub("^%a%a%-", "")]
 end
 
----- The ruleset a Forever character plays on, which stands in for its realm on the site and in the databases.
+-- The ruleset a Forever character plays on, which stands in for its realm on the site and in the databases.
 ---@param realm? string @Names the ruleset when it is one, as typed in the search box. Anything else, like a unit's internal realm, means the player's own ruleset.
----@return "hardcore"|"pvp-rp"|"pvp"|"rp"|"normal"|nil
+---@return ForeverRuleset?
 function util:GetForeverRulesetSlug(realm)
     return util:GetForeverRulesetSlugFromText(realm) or GetForeverProfileRealmSlug()
 end

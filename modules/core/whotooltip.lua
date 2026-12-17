@@ -13,6 +13,9 @@ local render = ns:GetModule("Render") ---@type RenderModule
 ---@class WhoFrameButtonPolyfill : Button
 ---@field public index? number @Used on Retail
 ---@field public whoIndex? number @Used on Classic
+---@field public tooltip1? string @Used on Forever
+---@field public tooltip2? string @Used on Forever
+---@field public tooltip3? string @Used on Forever
 
 ---@param self WhoFrameButtonPolyfill
 ---@return number? whoIndex
@@ -31,7 +34,7 @@ local function OnEnter(self)
         return
     end
     -- Forever's group finder rows span the window, so a tooltip beside the row covers its neighbors: it goes under the side tabs.
-    local sideTab = LFGWhoListFrame and LFGParentFrame and LFGParentFrame.WhoListingTab ---@type Frame?
+    local sideTab = LFGWhoListFrame and LFGParentFrame and LFGParentFrame.WhoListingTab
     -- the row shows its cut-off columns in the tooltip, which moving the tooltip clears
     local rowLines = sideTab and GameTooltip:IsOwned(self) and self.tooltip1 and self.tooltip2 and self.tooltip3
     local ownerSet, ownerExisted, ownerSetSame = util:SetOwnerSafely(GameTooltip, self, sideTab and "ANCHOR_NONE" or "ANCHOR_LEFT")
@@ -40,7 +43,7 @@ local function OnEnter(self)
         GameTooltip:SetPoint("TOPLEFT", sideTab, "BOTTOMLEFT", 0, -2)
     end
     if rowLines then
-        GameTooltip:SetText(self.tooltip1)
+        GameTooltip:SetText(self.tooltip1, NORMAL_FONT_COLOR:GetRGB())
         GameTooltip:AddLine(self.tooltip2, 1, 1, 1)
         GameTooltip:AddLine(self.tooltip3, 1, 1, 1)
         GameTooltip:Show()
@@ -74,8 +77,7 @@ local function OnScroll(frame)
     util:ExecuteFocusWidgetOnEnterSafely()
 end
 
----- Forever has no `WhoFrame`: its who list is the group finder's, which loads on demand.
----@return Frame? whoFrame
+-- Forever uses `LFGWhoListFrame` and the other flavors use `WhoFrame`.
 local function GetWhoFrame()
     return WhoFrame or LFGWhoListFrame
 end

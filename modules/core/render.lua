@@ -7,7 +7,7 @@ local IS_FOREVER = ns.coreutil.IS_FOREVER
 -- Forever knows whether a boss was killed, not how often.
 local BOSS_KILLED_ICON = "|TInterface\\RaidFrame\\ReadyCheck-Ready:0|t"
 
----- Forever has a database per ruleset, each with its own tables for the same raids.
+-- Forever has a database per ruleset, each with its own tables for the same raids.
 ---@param a DatabaseRaid
 ---@param b DatabaseRaid
 local function IsSameRaid(a, b)
@@ -499,7 +499,7 @@ local function ProcessFatedRaidsProfile(raids)
     end)
 end
 
----- A Forever main is any character the player linked, not one of the same account, so it can be ahead in any raid.
+-- A Forever main is any character the player linked, not one of the same account, so it can be ahead in any raid.
 ---@param raidProfile DataProviderRaidProfile
 ---@param raid DatabaseRaid
 ---@return number? mainKills @The main's bosses killed in the raid when that is more than the character's own.

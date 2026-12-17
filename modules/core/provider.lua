@@ -44,6 +44,7 @@ local util = ns:GetModule("Util") ---@type UtilModule
 ---@field public name string
 ---@field public data number @1 (mythic_keystone), 2 (raid), 3 (recruitment), 4 (pvp)
 ---@field public region RegionString
+---@field public ruleset? ForeverRuleset @Forever ruleset.
 ---@field public date string @"2017-06-03T00:41:07Z"
 ---@field public db table<string, { [1]: number, [number]: string }> @The first table key is the realm name. The sub-table has an offset at the first position for the lookup table, then character names in the rest of the table.
 ---@field public lookup string[]
@@ -358,8 +359,8 @@ local ENCODER_RAIDING_FIELDS = { -- TODO: can this be part of the provider? we c
     MAINS_CURRENT_SUMMARY_PROGRESS = 4,
 }
 
----- Forever characters have no realm, and a name is unique in its region. Each ruleset has its own database, bucketed
----- by the first characters of the surname: `Br` for `Slayer Broxson`, or the empty bucket without a surname.
+-- Forever characters have no realm, and a name is unique in its region. Each ruleset has its own database, bucketed
+-- by the first characters of the surname: `Br` for `Slayer Broxson`, or the empty bucket without a surname.
 ---@param provider DataProvider
 ---@param name string @`First Surname`, or `First` without a surname.
 ---@return string bucketKey
@@ -940,6 +941,7 @@ end
 ---@field public raid DatabaseRaid
 
 ---@class DataProviderRaidProfile : DataProviderProfile
+---@field public ruleset? ForeverRuleset @Forever ruleset.
 ---@field public progress DataProviderRaidProgress[]
 ---@field public mainProgress? DataProviderRaidProgress[]
 ---@field public previousProgress? DataProviderRaidProgress[]
@@ -1188,6 +1190,7 @@ local function UnpackRaidData(bucket, baseOffset, provider)
     local bitOffset = (baseOffset - 1) * 8
     ---@type DataProviderRaidProfile
     local results = {
+        ruleset = provider.ruleset,
         outdated = provider.outdated,
         progress = {},
         previousProgress = nil,
@@ -1195,7 +1198,6 @@ local function UnpackRaidData(bucket, baseOffset, provider)
         sortedProgress = {},
         raidProgress = {},
         hasRenderableData = false,
-        ruleset = provider.ruleset,
     }
     local value
     local numCurrentRaids = #provider.currentRaids
