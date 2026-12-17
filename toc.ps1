@@ -165,17 +165,16 @@ $sourceSections = @(
 	)
 	,@(
 		"modules/core/utf8.lua"
+		"modules/core/coreutil.lua"
+		"modules/core/validate.lua"
 	)
 	,@(
 		"modules/beacon/beacon-diagnostic-graphics.lua"
 		"modules/beacon/beacon-diagnostics.lua"
-		"modules/misc/character-observations.lua"
 		"modules/beacon/beacon-debug.lua"
 		"modules/beacon/beacon-summary.lua"
-		"modules/misc/activity-telemetry.lua"
 	)
 	,@(
-		"modules/core/coreutil.lua"
 		"modules/core/constants.lua"
 		"modules/core/data.lua"
 		"modules/core/module.lua"
@@ -201,6 +200,7 @@ $sourceSections = @(
 		"modules/core/search.lua"
 		"modules/core/dropdown.lua"
 		"modules/core/rwf.lua $onlyRetail"
+		"modules/misc/activity-telemetry.lua"
 		"modules/core/combatlog.lua"
 		"modules/core/serverlog.lua"
 		"modules/core/talentbuilds.lua $onlyRetail"
@@ -210,6 +210,7 @@ $sourceSections = @(
 		"modules/core/public.lua"
 	)
 	,@(
+		"modules/misc/character-observations.lua"
 		"modules/beacon/beacon.lua"
 		"db/db_client_journey_catalog.lua"
 		"db/db_client_journey_receipts.lua"
@@ -219,6 +220,7 @@ $sourceSections = @(
 		"modules/journeys/journeys-group-loot.lua"
 		"modules/journeys/journeys-boss-attempts.lua"
 		"modules/journeys/journeys-kills.lua"
+		"modules/journeys/journeys-progress.lua"
 		"modules/journeys/journeys.lua"
 		"modules/journeys/journeys-doll.lua"
 		"modules/journeys/journeys-close-call-episodes.lua"
