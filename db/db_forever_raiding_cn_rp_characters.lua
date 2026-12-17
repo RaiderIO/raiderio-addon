@@ -1,0 +1,10 @@
+--
+-- Copyright (c) 2026 by RaiderIO, Inc.
+-- All rights reserved.
+--
+local provider={["name"]=...,["data"]=2,["region"]="cn",["ruleset"]="rp",["date"]="2026-12-15T00:00:00Z",["numCharacters"]=0,["recordSizeInBytes"]=4,["surnamePrefixLength"]=1,["encodingOrder"]={1,3,4},["currentRaids"]={{["id"]=249,["mapId"]=249,["name"]="Onyxia's Lair",["shortName"]="ONY",["bossCount"]=1,["ordinal"]=1},{["id"]=3052,["mapId"]=3052,["name"]="The Barrow Deeps",["shortName"]="BD",["bossCount"]=9,["ordinal"]=2},{["id"]=2981,["mapId"]=2981,["name"]="Hyjal Summit",["shortName"]="HS",["bossCount"]=13,["ordinal"]=3}},["previousRaids"]={},["db"]={}}
+local F
+
+
+F = nil
+RaiderIO.AddProvider(provider)

@@ -236,6 +236,7 @@ local function IsOnEnterSafe(frame, onEnter)
     if frame == _G[format("%s_GuildWeeklyFrame", addonName)] then return true end
     -- whotooltip.lua
     if IsParentedBy(frame, WhoFrame and WhoFrame.ScrollBox) then return true end
+    if IsParentedBy(frame, LFGWhoListFrame and LFGWhoListFrame.ScrollBox) then return true end -- Forever's who list
     if IsParentedBy(frame, WhoListScrollFrame and WhoListScrollFrame:GetParent()) then return true end
     -- lfgtooltip.lua
     -- HOTFIX: until this is resolved I commented out the returns that allowed the script handler to run (this prevents spreading taint)
@@ -1240,6 +1241,35 @@ local function GetForeverProfileRealmSlug()
     return rp and "rp" or "normal"
 end
 
+---@type table<string, "hardcore"|"pvp-rp"|"pvp"|"rp"|"normal"|nil>
+local FOREVER_RULESET_SLUGS = {
+    normal = "normal",
+    pvp = "pvp",
+    rp = "rp",
+    ["pvp-rp"] = "pvp-rp",
+    pvprp = "pvp-rp",
+    ["rp-pvp"] = "pvp-rp",
+    rppvp = "pvp-rp",
+    hardcore = "hardcore",
+}
+
+---@param text? string @A ruleset as the site writes it, with or without its region: `pvp-rp`, `PvP RP` or `US-PVP`.
+---@return "hardcore"|"pvp-rp"|"pvp"|"rp"|"normal"|nil @`nil` unless the text names a ruleset.
+function util:GetForeverRulesetSlugFromText(text)
+    if type(text) ~= "string" then
+        return
+    end
+    text = text:lower():gsub("%s+", "-")
+    return FOREVER_RULESET_SLUGS[text] or FOREVER_RULESET_SLUGS[text:gsub("^%a%a%-", "")]
+end
+
+---- The ruleset a Forever character plays on, which stands in for its realm on the site and in the databases.
+---@param realm? string @Names the ruleset when it is one, as typed in the search box. Anything else, like a unit's internal realm, means the player's own ruleset.
+---@return "hardcore"|"pvp-rp"|"pvp"|"rp"|"normal"|nil
+function util:GetForeverRulesetSlug(realm)
+    return util:GetForeverRulesetSlugFromText(realm) or GetForeverProfileRealmSlug()
+end
+
 ---@param urlSuffix? string @Optional path appended after the character, like a recruitment profile.
 ---@param ... string
 ---@return string? url, string? name, string? realm, string? realmSlug
@@ -1250,7 +1280,7 @@ local function GetProfileUrl(urlSuffix, ...)
     end
     local realmSlug
     if IS_FOREVER then
-        realmSlug = GetForeverProfileRealmSlug()
+        realmSlug = util:GetForeverRulesetSlug(realm)
     else
         realmSlug = util:GetRealmSlug(realm, true)
     end

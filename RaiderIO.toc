@@ -43,6 +43,7 @@ db/db_classic_titles.lua [ExcludeLoadGameType mainline, vanilla, camelot]
 db/db_forever_client_characters.lua [AllowLoadGameType camelot][ExcludeLoadGameType standard, classic]
 db/db_forever_client_guilds.lua [AllowLoadGameType camelot][ExcludeLoadGameType standard, classic]
 db/db_forever_client_replays.lua [AllowLoadGameType camelot][ExcludeLoadGameType standard, classic]
+db/db_forever_dungeons.lua [AllowLoadGameType camelot][ExcludeLoadGameType standard, classic]
 
 db/db_client_recent_characters.lua [AllowLoadGameType camelot, standard][ExcludeLoadGameType classic]
 db/db_dungeons.lua [AllowLoadGameType camelot, standard][ExcludeLoadGameType classic]
@@ -110,6 +111,7 @@ modules/core/whochatframe.lua [AllowLoadGameType standard]
 modules/core/fanfare.lua [AllowLoadGameType standard]
 modules/core/profile.lua
 modules/core/lfgtooltip.lua [ExcludeLoadGameType vanilla]
+modules/core/lfgbrowsetooltip.lua [AllowLoadGameType camelot][ExcludeLoadGameType standard, classic]
 modules/core/guildtooltip.lua [ExcludeLoadGameType mainline, vanilla]
 modules/core/communitytooltip.lua
 modules/core/keystonetooltip.lua [AllowLoadGameType standard]

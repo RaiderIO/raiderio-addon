@@ -10,11 +10,14 @@ $addOnVersion = "12.1.5"
 $interfaceMain = "11509, 16001, 20506, 30405, 40402, 50504, 120105, 120107"
 $interfaceDbMythicPlus = "120105, 120107"
 $interfaceDbClassic = "20506, 30405, 40402, 50504, 120105, 120107"
+$interfaceDbRaiding = "16001, $interfaceDbClassic"
 
 # Directive shorthands which control load conditions within a unified TOC file.
 $onlyClassicEra = "[AllowLoadGameType vanilla]"
 $notClassicEra = "[ExcludeLoadGameType vanilla]"
 $onlyClassic = "[ExcludeLoadGameType mainline, vanilla]"
+$onlyClassicData = "[ExcludeLoadGameType mainline, vanilla, camelot]"
+$onlyForeverData = "[AllowLoadGameType camelot]"
 $onlyForever = "[AllowLoadGameType camelot][ExcludeLoadGameType standard, classic]"
 $onlyForeverAndRetail = "[AllowLoadGameType camelot, standard][ExcludeLoadGameType classic]"
 $onlyRetail = "[AllowLoadGameType standard]"
@@ -81,9 +84,12 @@ $regions = [ordered]@{
 
 $types = [ordered]@{
 	M = @{ Name = "Mythic Plus"; Interface = $interfaceDbMythicPlus; Classic = $false }
-	R = @{ Name = "Raiding"; Interface = $interfaceDbClassic; Classic = $true }
+	R = @{ Name = "Raiding"; Interface = $interfaceDbRaiding; Classic = $true; Forever = $true }
 	F = @{ Name = "Recruitment"; Interface = $interfaceDbClassic; Classic = $true }
 }
+
+# Forever has a database per ruleset, named by its slug without hyphens. The addon keeps the player's own.
+$foreverRulesets = @("normal", "pvp", "rp", "pvprp", "hardcore")
 
 $sharedConfigFile = "db_client_config"
 
@@ -100,7 +106,7 @@ $dbGroups = @(
 		"db_era_score_tiers"
 		"db_era_titles"
 	) }
-	@{ Directive = $onlyClassic; Files = @(
+	@{ Directive = $onlyClassicData; Files = @(
 		"db_classic_client_characters"
 		"db_classic_client_guilds"
 		"db_classic_client_replays"
@@ -116,6 +122,7 @@ $dbGroups = @(
 		"db_forever_client_characters"
 		"db_forever_client_guilds"
 		"db_forever_client_replays"
+		"db_forever_dungeons"
 	) }
 	@{ Directive = $onlyForeverAndRetail; Files = @(
 		"db_client_recent_characters"
@@ -193,6 +200,7 @@ $sourceSections = @(
 		"modules/core/fanfare.lua $onlyRetail"
 		"modules/core/profile.lua"
 		"modules/core/lfgtooltip.lua $notClassicEra"
+		"modules/core/lfgbrowsetooltip.lua $onlyForever"
 		"modules/core/guildtooltip.lua $onlyClassic"
 		"modules/core/communitytooltip.lua"
 		"modules/core/keystonetooltip.lua $onlyRetail"
@@ -219,6 +227,7 @@ $sourceSections = @(
 		"modules/journeys/journeys-group-loot.lua"
 		"modules/journeys/journeys-boss-attempts.lua"
 		"modules/journeys/journeys-kills.lua"
+		"modules/journeys/journeys-progress.lua"
 		"modules/journeys/journeys.lua"
 		"modules/journeys/journeys-doll.lua"
 		"modules/journeys/journeys-close-call-episodes.lua"
@@ -356,15 +365,22 @@ foreach ($regionKey in $regions.Keys)
 		$entries = @()
 		if ($type.Classic)
 		{
-			$entries += @{ Prefix = "db_classic"; Directive = $onlyClassic }
+			$entries += @{ Prefix = "db_classic"; Directive = $onlyClassicData; Segment = $regionText }
 		}
-		$entries += @{ Prefix = "db"; Directive = $onlyRetail }
+		$entries += @{ Prefix = "db"; Directive = $onlyRetail; Segment = $regionText }
+		if ($type.Forever)
+		{
+			foreach ($ruleset in $foreverRulesets)
+			{
+				$entries += @{ Prefix = "db_forever"; Directive = $onlyForeverData; Segment = "$($regionText)_$($ruleset)" }
+			}
+		}
 
 		foreach ($entry in $entries)
 		{
 			foreach ($suffix in @("characters", "lookup"))
 			{
-				$file = "$($entry.Prefix)_$($typeText)_$($regionText)_$($suffix).lua"
+				$file = "$($entry.Prefix)_$($typeText)_$($entry.Segment)_$($suffix).lua"
 				if (Test-Path (Join-Path $dbRootPath $file))
 				{
 					$lines += "../$($addOn)/db/$($file) $($entry.Directive)"

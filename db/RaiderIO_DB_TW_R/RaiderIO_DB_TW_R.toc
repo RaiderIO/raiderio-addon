@@ -1,4 +1,4 @@
-## Interface: 20506, 30405, 40402, 50504, 120105, 120107
+## Interface: 16001, 20506, 30405, 40402, 50504, 120105, 120107
 ## Title: Raider.IO |cffFFFFFFRaiding|r (Taiwan)
 ## Author: Vladinator (Vladinator-TarrenMill), Aspyr (Aspyrox-Skullcrusher) and Isak (Isak-Sargeras)
 ## Version: 12.1.5 (@project-version@)
@@ -13,3 +13,13 @@
 ../RaiderIO/db/db_classic_raiding_tw_lookup.lua [ExcludeLoadGameType mainline, vanilla, camelot]
 ../RaiderIO/db/db_raiding_tw_characters.lua [AllowLoadGameType standard]
 ../RaiderIO/db/db_raiding_tw_lookup.lua [AllowLoadGameType standard]
+../RaiderIO/db/db_forever_raiding_tw_normal_characters.lua [AllowLoadGameType camelot]
+../RaiderIO/db/db_forever_raiding_tw_normal_lookup.lua [AllowLoadGameType camelot]
+../RaiderIO/db/db_forever_raiding_tw_pvp_characters.lua [AllowLoadGameType camelot]
+../RaiderIO/db/db_forever_raiding_tw_pvp_lookup.lua [AllowLoadGameType camelot]
+../RaiderIO/db/db_forever_raiding_tw_rp_characters.lua [AllowLoadGameType camelot]
+../RaiderIO/db/db_forever_raiding_tw_rp_lookup.lua [AllowLoadGameType camelot]
+../RaiderIO/db/db_forever_raiding_tw_pvprp_characters.lua [AllowLoadGameType camelot]
+../RaiderIO/db/db_forever_raiding_tw_pvprp_lookup.lua [AllowLoadGameType camelot]
+../RaiderIO/db/db_forever_raiding_tw_hardcore_characters.lua [AllowLoadGameType camelot]
+../RaiderIO/db/db_forever_raiding_tw_hardcore_lookup.lua [AllowLoadGameType camelot]
