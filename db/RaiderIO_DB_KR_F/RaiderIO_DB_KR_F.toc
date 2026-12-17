@@ -1,7 +1,7 @@
-## Interface: 20506, 30405, 40402, 50504, 120105, 120107
+## Interface: 16001, 20506, 30405, 40402, 50504, 120107
 ## Title: Raider.IO |cffFFFFFFRecruitment|r (Korea)
 ## Author: Vladinator (Vladinator-TarrenMill), Aspyr (Aspyrox-Skullcrusher) and Isak (Isak-Sargeras)
-## Version: 12.1.5 (@project-version@)
+## Version: 12.1.7 (@project-version@)
 ## IconTexture: Interface\AddOns\RaiderIO\icons\logo
 ## Dependencies: RaiderIO
 ## DefaultState: enabled

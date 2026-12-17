@@ -40,6 +40,7 @@ local callback = ns:GetModule("Callback") ---@type CallbackModule
 ---|"enableFriendsTooltips"
 ---|"enableLFGDropdown"
 ---|"enableWhoTooltips"
+---|"loadOtherForeverRulesets"
 ---|"enableWhoMessages"
 ---|"enableGuildTooltips"
 ---|"enableKeystoneTooltips"
@@ -104,6 +105,7 @@ local fallbackConfig = {
     enableFriendsTooltips = true,
     enableLFGDropdown = true,
     enableWhoTooltips = true,
+    loadOtherForeverRulesets = false,
     enableWhoMessages = true,
     enableGuildTooltips = true,
     enableKeystoneTooltips = true,
