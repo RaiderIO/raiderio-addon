@@ -4,6 +4,7 @@ local addonName = ... ---@type string @The name of the addon.
 local ns = select(2, ...) ---@class ns @The addon namespace.
 local L = ns.L
 local IS_RETAIL = ns.coreutil.IS_RETAIL
+local IS_FOREVER = ns.coreutil.IS_FOREVER
 
 local band = bit.band
 local rshift = bit.rshift
@@ -28,6 +29,7 @@ local util = ns:GetModule("Util") ---@type UtilModule
 ---@field public currentSeasonId number 0-index based
 ---@field public numCharacters number
 ---@field public recordSizeInBytes number
+---@field public surnamePrefixLength? number @Forever only: how many characters of the surname name a bucket in `db`.
 ---@field public encodingOrder number[]
 ---@field public keystoneMilestoneLevels number[]
 
@@ -42,6 +44,7 @@ local util = ns:GetModule("Util") ---@type UtilModule
 ---@field public name string
 ---@field public data number @1 (mythic_keystone), 2 (raid), 3 (recruitment), 4 (pvp)
 ---@field public region RegionString
+---@field public ruleset? ForeverRuleset @Forever ruleset.
 ---@field public date string @"2017-06-03T00:41:07Z"
 ---@field public db table<string, { [1]: number, [number]: string }> @The first table key is the realm name. The sub-table has an offset at the first position for the lookup table, then character names in the rest of the table.
 ---@field public lookup string[]
@@ -112,9 +115,14 @@ local function CheckQueuedProviders()
     local desynced
     local outdated
     local blocked
+    -- Forever rulesets play apart, so only the player's own ruleset stays loaded unless asked for.
+    local keepRuleset = IS_FOREVER and not config:Get("loadOtherForeverRulesets") and util:GetForeverRulesetSlug() or nil
     for i = #providers, 1, -1 do
         local provider = providers[i]
-        if provider.queued then
+        if provider.queued and keepRuleset and provider.ruleset and provider.ruleset ~= keepRuleset then
+            table.wipe(provider)
+            table.remove(providers, i)
+        elseif provider.queued then
             provider.queued = false
             if provider.desynced then
                 desynced = true
@@ -225,10 +233,11 @@ end
 
 ---@param dataType number
 ---@param region string
-local function GetExistingProvider(dataType, region)
+---@param ruleset? string @Forever raid databases come per ruleset.
+local function GetExistingProvider(dataType, region, ruleset)
     for i = 1, #providers do
         local provider = providers[i]
-        if provider.data == dataType and provider.region == region then
+        if provider.data == dataType and provider.region == region and provider.ruleset == ruleset then
             return provider
         end
     end
@@ -247,7 +256,7 @@ function provider:AddProvider(data)
     data.outdated, data.blocked = GetOutdatedAndBlockState(data.date)
     data.queued = true
     -- find existing provider table and expand it, otherwise insert new table
-    local provider = GetExistingProvider(data.data, data.region)
+    local provider = GetExistingProvider(data.data, data.region, data.ruleset)
     if provider then
         if provider.date ~= data.date then
             provider.desynced = true
@@ -350,6 +359,33 @@ local ENCODER_RAIDING_FIELDS = { -- TODO: can this be part of the provider? we c
     MAINS_CURRENT_SUMMARY_PROGRESS = 4,
 }
 
+-- Forever characters have no realm, and a name is unique in its region. Each ruleset has its own database, bucketed
+-- by the first characters of the surname: `Br` for `Slayer Broxson`, or the empty bucket without a surname.
+---@param provider DataProvider
+---@param name string @`First Surname`, or `First` without a surname.
+---@return string bucketKey
+local function GetForeverBucketKey(provider, name)
+    local prefix = ""
+    local separator = name:find(" ", 1, true)
+    if separator then
+        local surname = name:sub(separator + 1)
+        local remaining = provider.surnamePrefixLength or 1
+        local prefixEnd = 0
+        for i = 1, #surname do
+            local byte = surname:byte(i)
+            if byte < 0x80 or byte >= 0xC0 then -- the first byte of a UTF-8 character
+                if remaining == 0 then
+                    break
+                end
+                remaining = remaining - 1
+            end
+            prefixEnd = i
+        end
+        prefix = surname:sub(1, prefixEnd)
+    end
+    return prefix
+end
+
 ---@param provider DataProvider
 ---@param lookup string[]
 ---@param data table<string, string[]?>
@@ -358,21 +394,30 @@ local ENCODER_RAIDING_FIELDS = { -- TODO: can this be part of the provider? we c
 ---@return string? bucket, number? baseOffset, string? guid, string? internalName, string? internalRealm
 local function SearchForBucketByName(provider, lookup, data, name, realm)
     local internalRealm = realm
-    local realmData = data[realm]
-    if not realmData then
+    local dataKey = realm ---@type string?
+    if IS_FOREVER then
+        dataKey = GetForeverBucketKey(provider, name)
+    end
+    local realmData = dataKey and data[dataKey] ---@type string[]?
+    local nameIndex, internalName ---@type number?, string?
+    if realmData then
+        nameIndex, internalName = BinarySearchGetIndexFromName(realmData, name, 2, #realmData)
+    end
+    -- A typed name may differ in case from its bucket. Forever's surname buckets can also differ from each other only
+    -- in case, so a miss in one is not the end.
+    if dataKey and not nameIndex and (IS_FOREVER or not realmData) then
         for rn, rd in pairs(data) do
-            if rn ~= realm and strcmputf8i(rn, realm) == 0 then
-                internalRealm = rn
-                realmData = rd
-                break
+            if rn ~= dataKey and strcmputf8i(rn, dataKey) == 0 then
+                nameIndex, internalName = BinarySearchGetIndexFromName(rd, name, 2, #rd)
+                if nameIndex or not IS_FOREVER then
+                    internalRealm = IS_FOREVER and internalRealm or rn
+                    realmData = rd
+                    break
+                end
             end
         end
     end
-    if not realmData then
-        return
-    end
-    local nameIndex, internalName = BinarySearchGetIndexFromName(realmData, name, 2, #realmData)
-    if not nameIndex then
+    if not realmData or not nameIndex then
         return
     end
     local bucket ---@type string?
@@ -387,7 +432,7 @@ local function SearchForBucketByName(provider, lookup, data, name, realm)
         local bucketID = 1
         bucket = lookup[bucketID]
         baseOffset = 1 + realmData[1] + (nameIndex - 2) * provider.recordSizeInBytes ---@type number
-        guid = format("%d:%s:%d:%d", provider.data, provider.region, bucketID, baseOffset)
+        guid = format("%d:%s%s:%d:%d", provider.data, provider.region, provider.ruleset or "", bucketID, baseOffset)
     elseif provider.data == ns.PROVIDER_DATA_TYPE.Recruitment then
         local bucketID = 1
         bucket = lookup[bucketID]
@@ -896,6 +941,7 @@ end
 ---@field public raid DatabaseRaid
 
 ---@class DataProviderRaidProfile : DataProviderProfile
+---@field public ruleset? ForeverRuleset @Forever ruleset.
 ---@field public progress DataProviderRaidProgress[]
 ---@field public mainProgress? DataProviderRaidProgress[]
 ---@field public previousProgress? DataProviderRaidProgress[]
@@ -957,6 +1003,9 @@ end
 ---@param a RaidProgress
 ---@param b RaidProgress
 local function SortRaidProgressByOrdinal(a, b)
+    if a.raid.ordinal == b.raid.ordinal then -- a raid's own progress before its main's
+        return not a.isMainProgress and not not b.isMainProgress
+    end
     return a.raid.ordinal < b.raid.ordinal
 end
 
@@ -1065,6 +1114,10 @@ local function SummarizeRaidProgress(results, provider)
     end
 end
 
+-- A Forever raid has one difficulty, so its records hold neither a difficulty nor a second difficulty's progress.
+local FOREVER_RAID_DIFFICULTY = 1
+local RAID_PROGRESS_SLOTS = IS_FOREVER and 1 or 2
+
 ---@param bucket string
 ---@param raid DatabaseRaid
 ---@param offset number
@@ -1074,9 +1127,18 @@ local function UnpackSummaryRaidProgress(bucket, raid, offset, results, field)
     ---@type DataProviderRaidProgress
     local prog = { raid = raid } ---@diagnostic expect-line: missing-fields
     local bitOffset = offset
-    prog.difficulty, bitOffset = ReadBitsFromString(bucket, bitOffset, 2)
-    prog.difficulty = prog.difficulty + 1
-    prog.progressCount, bitOffset = ReadBitsFromString(bucket, bitOffset, 4)
+    local countBits = 4
+    if IS_FOREVER then
+        prog.difficulty = FOREVER_RAID_DIFFICULTY
+        countBits = 0 -- as many as the raid's boss count needs
+        while 2 ^ countBits <= raid.bossCount do
+            countBits = countBits + 1
+        end
+    else
+        prog.difficulty, bitOffset = ReadBitsFromString(bucket, bitOffset, 2)
+        prog.difficulty = prog.difficulty + 1
+    end
+    prog.progressCount, bitOffset = ReadBitsFromString(bucket, bitOffset, countBits)
     if prog.progressCount > 0 then
         local temp = results[field] ---@type DataProviderRaidProgress[]?
         if not temp then
@@ -1088,6 +1150,9 @@ local function UnpackSummaryRaidProgress(bucket, raid, offset, results, field)
     return bitOffset
 end
 
+-- Forever packs a boss as killed or not: most of its kills are known without a count.
+local BOSS_KILL_BITS = IS_FOREVER and 1 or 5
+
 ---@param bucket string
 ---@param raid DatabaseRaid
 ---@param offset number
@@ -1097,12 +1162,16 @@ local function UnpackFullRaidProgress(bucket, raid, offset, results)
     local prog = { raid = raid, progressCount = 0 } ---@diagnostic expect-line: missing-fields
     local bitOffset = offset
     local value
-    prog.difficulty, bitOffset = ReadBitsFromString(bucket, bitOffset, 2)
-    prog.difficulty = prog.difficulty + 1
+    if IS_FOREVER then
+        prog.difficulty = FOREVER_RAID_DIFFICULTY
+    else
+        prog.difficulty, bitOffset = ReadBitsFromString(bucket, bitOffset, 2)
+        prog.difficulty = prog.difficulty + 1
+    end
     prog.killsPerBoss = {}
     for i = 1, raid.bossCount do
-        value, bitOffset = ReadBitsFromString(bucket, bitOffset, 5)
-        prog.killsPerBoss[i] = DecodeBits5(value)
+        value, bitOffset = ReadBitsFromString(bucket, bitOffset, BOSS_KILL_BITS)
+        prog.killsPerBoss[i] = IS_FOREVER and value or DecodeBits5(value)
         if prog.killsPerBoss[i] > 0 then
             prog.progressCount = prog.progressCount + 1
         end
@@ -1121,13 +1190,14 @@ local function UnpackRaidData(bucket, baseOffset, provider)
     local bitOffset = (baseOffset - 1) * 8
     ---@type DataProviderRaidProfile
     local results = {
+        ruleset = provider.ruleset,
         outdated = provider.outdated,
         progress = {},
         previousProgress = nil,
         mainProgress = nil,
         sortedProgress = {},
         raidProgress = {},
-        hasRenderableData = false
+        hasRenderableData = false,
     }
     local value
     local numCurrentRaids = #provider.currentRaids
@@ -1136,7 +1206,7 @@ local function UnpackRaidData(bucket, baseOffset, provider)
         local field = encodingOrder[encoderIndex]
         if field == ENCODER_RAIDING_FIELDS.CURRENT_FULL_PROGRESS then
             for raidIndex = 1, numCurrentRaids do
-                for i = 1, 2 do
+                for i = 1, RAID_PROGRESS_SLOTS do
                     bitOffset = UnpackFullRaidProgress(bucket, provider.currentRaids[raidIndex], bitOffset, results)
                 end
             end
@@ -1147,14 +1217,14 @@ local function UnpackRaidData(bucket, baseOffset, provider)
         elseif field == ENCODER_RAIDING_FIELDS.PREVIOUS_SUMMARY_PROGRESS then
             for raidIndex = 1, numPreviousRaids do
                 local previousRaid = provider.previousRaids[raidIndex]
-                for i = 1, 2 do
+                for i = 1, RAID_PROGRESS_SLOTS do
                     bitOffset = UnpackSummaryRaidProgress(bucket, previousRaid, bitOffset, results, "previousProgress")
                 end
             end
         elseif field == ENCODER_RAIDING_FIELDS.MAINS_CURRENT_SUMMARY_PROGRESS then
             for raidIndex = 1, numCurrentRaids do
                 local currentRaid = provider.currentRaids[raidIndex]
-                for i = 1, 2 do
+                for i = 1, RAID_PROGRESS_SLOTS do
                     bitOffset = UnpackSummaryRaidProgress(bucket, currentRaid, bitOffset, results, "mainProgress")
                 end
             end
@@ -1530,6 +1600,12 @@ function provider:OverrideProfile(name, realm, overallScore, keystoneRuns)
     return cache
 end
 
+---@param dataProvider DataProvider
+---@param name string
+function provider:GetForeverBucketKey(dataProvider, name)
+    return GetForeverBucketKey(dataProvider, name)
+end
+
 ---@param name? string
 ---@param realm? string
 ---@param region? RegionString @Optional, will use players own region if ommited. Include to avoid ambiguity during debug mode.
@@ -1592,7 +1668,7 @@ function provider:GetProfile(name, realm, region)
         success = (mythicKeystoneProfile or raidProfile or recruitmentProfile or pvpProfile) and true or false,
         guid = guid,
         name = name,
-        realm = realm,
+        realm = raidProfile and raidProfile.ruleset or realm, -- a Forever character's realm is the ruleset it was found on
         region = region,
         mythicKeystoneProfile = mythicKeystoneProfile,
         raidProfile = raidProfile,

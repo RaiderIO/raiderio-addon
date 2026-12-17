@@ -2,6 +2,17 @@
 
 local ns = select(2, ...) ---@class ns @The addon namespace.
 local L = ns.L
+local IS_FOREVER = ns.coreutil.IS_FOREVER
+
+-- Forever knows whether a boss was killed, not how often.
+local BOSS_KILLED_ICON = "|TInterface\\RaidFrame\\ReadyCheck-Ready:0|t"
+
+-- Forever has a database per ruleset, each with its own tables for the same raids.
+---@param a DatabaseRaid
+---@param b DatabaseRaid
+local function IsSameRaid(a, b)
+    return a == b or (IS_FOREVER and a.id == b.id)
+end
 
 ---@class RenderModule : Module
 local render = ns:NewModule("Render") ---@type RenderModule
@@ -109,6 +120,8 @@ local function IsModifierKeyDownOrAlwaysExtend()
 end
 
 for k, v in pairs(render.Preset) do
+    ---@diagnostic expect-next-line: cast-type-mismatch
+    ---@cast v number
     render.Preset[k] = function(additional)
         local IsModKeyDown = IsModifierKeyDown
         if k == "Unit" or k == "UnitNoPadding" then
@@ -486,6 +499,26 @@ local function ProcessFatedRaidsProfile(raids)
     end)
 end
 
+-- A Forever main is any character the player linked, not one of the same account, so it can be ahead in any raid.
+---@param raidProfile DataProviderRaidProfile
+---@param raid DatabaseRaid
+---@return number? mainKills @The main's bosses killed in the raid when that is more than the character's own.
+local function GetForeverMainKillsAhead(raidProfile, raid)
+    local mainKills = 0
+    for _, progress in ipairs(raidProfile.mainProgress or {}) do
+        if IsSameRaid(raid, progress.raid) then
+            mainKills = progress.progressCount
+            break
+        end
+    end
+    for _, progress in ipairs(raidProfile.progress) do
+        if IsSameRaid(raid, progress.raid) and progress.progressCount >= mainKills then
+            return
+        end
+    end
+    return mainKills > 0 and mainKills or nil
+end
+
 ---@param tooltip GameTooltip
 ---@param raids DatabaseRaid[]
 ---@param raidProfile DataProviderRaidProfile
@@ -511,6 +544,7 @@ local function AppendRaidProfileToTooltip(tooltip, raids, raidProfile, state, sh
     local focusDungeon = false ---@type Dungeon|DungeonRaid|nil|false
     for i = 1, numRaids do
         local raid = sortedRaids[i]
+        local showBosses = true
         if showHeader and numRaids > 1 then
             if showLFD and focusDungeon == false then
                 focusDungeon = util:GetLFDStatusForCurrentActivity(state.args and state.args.activityID)
@@ -522,18 +556,37 @@ local function AppendRaidProfileToTooltip(tooltip, raids, raidProfile, state, sh
                 r, g, b = 0, 1, 0
             end
             local fatedTexture = fated and format("|A:%s-small:0:0:0:1|a", fated) or ""
-            tooltip:AddLine(format("%s %s", L[format("RAID_%s", raid.dungeon.localizationKey)], fatedTexture), r, g, b) -- TODO: raid.dungeon?.nameLocale
+            local raidName = format("%s %s", L[format("RAID_%s", raid.dungeon.localizationKey)], fatedTexture) -- TODO: raid.dungeon?.nameLocale
+            if IS_FOREVER then -- the raid's line carries its progress, which says it all for a single boss
+                local kills = 0
+                for k = 1, #raidProfile.progress do
+                    local progress = raidProfile.progress[k]
+                    if IsSameRaid(raid, progress.raid) then
+                        kills = progress.progressCount
+                        break
+                    end
+                end
+                local c = kills > 0 and 1 or 0.5
+                tooltip:AddDoubleLine(raidName, format("%d/%d", kills, raid.bossCount), r, g, b, c, c, c)
+                showBosses = raid.bossCount > 1
+            else
+                tooltip:AddLine(raidName, r, g, b)
+            end
         end
-        for j = 1, raid.bossCount do
+        for j = 1, showBosses and raid.bossCount or 0 do
             local progressFound = false
             for k = 1, #raidProfile.progress do
                 local progress = raidProfile.progress[k]
-                if raid == progress.raid then
+                if IsSameRaid(raid, progress.raid) then
                     local bossKills = progress.killsPerBoss[j]
                     if bossKills > 0 then
                         progressFound = true
-                        local difficulty = ns.RAID_DIFFICULTY[progress.difficulty]
-                        tooltip:AddDoubleLine(format("|cff%s%s|r %s", difficulty.color.hex, difficulty.suffix, L[format("RAID_BOSS_%s_%d", raid.dungeon.localizationKey, j)]), tostring(bossKills), 1, 1, 1, 1, 1, 1)
+                        local bossName = L[format("RAID_BOSS_%s_%d", raid.dungeon.localizationKey, j)]
+                        if not IS_FOREVER then -- Forever raids have a single difficulty
+                            local difficulty = ns.RAID_DIFFICULTY[progress.difficulty]
+                            bossName = format("|cff%s%s|r %s", difficulty.color.hex, difficulty.suffix, bossName)
+                        end
+                        tooltip:AddDoubleLine(bossName, IS_FOREVER and BOSS_KILLED_ICON or tostring(bossKills), 1, 1, 1, 1, 1, 1)
                     end
                     if progressFound then
                         break
@@ -543,6 +596,10 @@ local function AppendRaidProfileToTooltip(tooltip, raids, raidProfile, state, sh
             if not progressFound then
                 tooltip:AddDoubleLine(L[format("RAID_BOSS_%s_%d", raid.dungeon.localizationKey, j)], "-", 0.5, 0.5, 0.5, 0.5, 0.5, 0.5)
             end
+        end
+        local mainKills = IS_FOREVER and GetForeverMainKillsAhead(raidProfile, raid)
+        if mainKills then
+            tooltip:AddDoubleLine(L.MAINS_RAID_PROGRESS, format("%d/%d", mainKills, raid.bossCount), 1, 1, 1, 1, 1, 1)
         end
     end
 end
@@ -618,22 +675,32 @@ local function AppendRaidProgressToTooltip(tooltip, raidProfile, state, hasModOr
         else
             raidGroup.fated = nil
         end
-        raidGroup.show = not not (hasModOrSticky or (groupProgress.progress[1] and (raidGroup.focused or raidGroup.fated)))
+        -- Forever's raids are one tier's partitions, so the summary lists each the character has progress in.
+        local isForeverPartition = IS_FOREVER and not groupProgress.isMainProgress
+        raidGroup.show = not not (hasModOrSticky or isForeverPartition or (groupProgress.progress[1] and (raidGroup.focused or raidGroup.fated)))
         hasShown = hasShown or raidGroup.show
     end
     for i = 1, #raidGroups do
         local raidGroup = raidGroups[i]
-        if raidGroup.show or hasShown == false or IsRaidGroupBestMainProgress(raidGroup, raidGroups) then
-            local groupProgress = raidGroup.progress
+        local groupProgress = raidGroup.progress
+        local show = raidGroup.show or hasShown == false or IsRaidGroupBestMainProgress(raidGroup, raidGroups)
+        if IS_FOREVER and groupProgress.isMainProgress then -- each raid the main is ahead in
+            show = GetForeverMainKillsAhead(raidProfile, groupProgress.raid) ~= nil
+        end
+        if show then
             local tempIndex = 0
             local temp = {}
             for j = 1, #groupProgress.progress do
                 local group = groupProgress.progress[j]
                 if not group.obsolete then
                     hasShown = nil
-                    local raidDiff = ns.RAID_DIFFICULTY[group.difficulty]
                     tempIndex = tempIndex + 1
-                    temp[tempIndex] = format("|cff%s%s|r %d/%d", raidDiff.color.hex, raidDiff.suffix, group.kills, groupProgress.raid.bossCount)
+                    if IS_FOREVER then -- Forever raids have a single difficulty
+                        temp[tempIndex] = format("%d/%d", group.kills, groupProgress.raid.bossCount)
+                    else
+                        local raidDiff = ns.RAID_DIFFICULTY[group.difficulty]
+                        temp[tempIndex] = format("|cff%s%s|r %d/%d", raidDiff.color.hex, raidDiff.suffix, group.kills, groupProgress.raid.bossCount)
+                    end
                 end
             end
             if tempIndex > 0 then
@@ -850,11 +917,13 @@ function render:UpdateTooltip(tooltip, state)
                 if showHeader and not isExtendedProfile then
                     tooltip:AddLine(L.RAIDING_DATA_HEADER, 1, 0.85, 0)
                 end
-                if isExtendedProfile then
-                    if showRaidEncounters then
+                -- Forever's summary expands into each raid's bosses while the modifier is held.
+                local isForeverExpanded = IS_FOREVER and not isExtendedProfile and (hasMod or hasModSticky) and raidProfile.progress[1] ~= nil -- the bosses are the character's own, not its main's
+                if isExtendedProfile or isForeverExpanded then
+                    if showRaidEncounters or isForeverExpanded then
                         local raidProvider = provider:GetProviderByType(ns.PROVIDER_DATA_TYPE.Raid, state.region)
                         if raidProvider then
-                            AppendRaidProfileToTooltip(tooltip, raidProvider.currentRaids, raidProfile, state, showHeader, showLFD)
+                            AppendRaidProfileToTooltip(tooltip, raidProvider.currentRaids, raidProfile, state, showHeader or isForeverExpanded, showLFD)
                         end
                     end
                 else

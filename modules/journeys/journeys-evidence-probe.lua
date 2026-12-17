@@ -1,4 +1,125 @@
+-- dependencies: safety, coreutil, module, callback
+
 local ns = select(2, ...) ---@class ns @The addon namespace.
+
+---@alias JourneyEvidenceProbeKind "trade"|"transport"
+
+---@class JourneyEvidenceProbeReading @One value read from the game, or why there is none.
+---@field public status "read"|"secret"|"unavailable"|"unreadable"|"unknown"|"over-limit"
+---@field public value? string|number|boolean
+
+---@class JourneyEvidenceProbePosition @The player's position, as far as it could be read.
+---@field public status "read"|"secret"|"unavailable"|"unreadable"|"unknown"|"partial"
+---@field public x? number
+---@field public y? number
+---@field public z? number
+---@field public mapId? number
+---@field [string] number @The four fields above, set by name.
+
+---@class JourneyEvidenceProbePartner @Who the trade is with.
+---@field public status "read"|"secret"|"unavailable"|"unreadable"|"unknown"
+---@field public guid? string
+---@field public nameStatus? "read"|"unavailable"|"unreadable"|"unknown"
+---@field public name? string
+---@field public realm? string
+
+---@class JourneyEvidenceProbeTradeItem @One slot of a trade window.
+---@field public slot number
+---@field public status "read"|"secret"|"unavailable"|"unreadable"|"unknown"|"empty"
+---@field public itemId? number
+---@field public quantity? number
+
+---@class JourneyEvidenceProbeTradeSnapshot
+---@field public status "read"|"no-open-trade"
+---@field public partner? JourneyEvidenceProbePartner
+---@field public incoming? JourneyEvidenceProbeTradeItem[]
+---@field public outgoing? JourneyEvidenceProbeTradeItem[]
+---@field public incomingCopper? JourneyEvidenceProbeReading
+---@field public outgoingCopper? JourneyEvidenceProbeReading
+---@field public balance? JourneyEvidenceProbeReading
+---@field public preTradeBalance? JourneyEvidenceProbeReading @The balance when the trade window opened.
+
+---@class JourneyEvidenceProbeVehiclePayload @The arguments of a vehicle event.
+---@field public unitTarget JourneyEvidenceProbeReading
+---@field public showVehicleFrame? JourneyEvidenceProbeReading
+---@field public isControlSeat? JourneyEvidenceProbeReading
+---@field public vehicleUIIndicatorID? JourneyEvidenceProbeReading
+---@field public vehicleGUID? JourneyEvidenceProbeReading
+---@field public mayChooseExit? JourneyEvidenceProbeReading
+---@field public hasPitch? JourneyEvidenceProbeReading
+
+---@class JourneyEvidenceProbeEntry @One captured row: a game event, or a sample taken on request.
+---@field public event string @The game event, or "sample".
+---@field public elapsedSeconds? number @Since the capture started. `Append` sets it.
+---@field public ordinal? number @The position in the capture. `Append` sets it.
+---@field public tradeEpoch? number @Trade captures: which trade window of this capture.
+---@field public tradeEpochStatus? "open-observation"|"unattributed"
+---@field public tradeSnapshot? JourneyEvidenceProbeTradeSnapshot
+---@field public tradeSuccess? boolean @Whether a message is the game's "trade complete" text.
+---@field public eventType? number
+---@field public errorNameStatus? "read"|"unavailable"|"unreadable"|"unknown"
+---@field public errorName? string
+---@field public playerAccepted? boolean|number
+---@field public targetAccepted? boolean|number
+---@field public playerUnit? boolean
+---@field public playerUnitStatus? string
+---@field public vehiclePayload? JourneyEvidenceProbeVehiclePayload
+---@field public inVehicle? boolean @Transport samples, from here on.
+---@field public inVehicleStatus? "known"|"unknown"
+---@field public onTaxi? boolean
+---@field public onTaxiStatus? "known"|"unknown"
+---@field public position? JourneyEvidenceProbePosition
+---@field public apiAvailability? table<string, boolean>
+---@field public gameProjectId? number
+---@field public clientVersion? string
+---@field public clientBuild? string
+---@field public buildDate? string
+---@field public interfaceVersion? number
+
+---@class JourneyEvidenceProbeSession @The capture in progress.
+---@field public kind JourneyEvidenceProbeKind
+---@field public scope string @The Journey collection scope the capture belongs to.
+---@field public startedAt number
+---@field public events JourneyEvidenceProbeEntry[]
+---@field public registeredEvents table<string, boolean> @Whether the game accepted each event.
+---@field public bytes number @A conservative size of what is captured so far.
+---@field public tradeCounter number
+---@field public epoch number
+---@field public trade? { id: number, balance: JourneyEvidenceProbeReading } @The open trade window.
+---@field public active? boolean
+---@field public stopReason? string
+---@field public stoppedAt? number
+
+---@class JourneyEvidenceProbeSaved @The `RaiderIO_JourneyEvidenceProbe` SavedVariable.
+---@field public version number
+---@field public active boolean
+---@field public kind JourneyEvidenceProbeKind
+---@field public startedAt number
+---@field public maxEvents number
+---@field public maxSeconds number
+---@field public maxCaptureBytes number
+---@field public captureBytes number
+---@field public probeEpoch number
+---@field public tradeSuccessConstantAvailable boolean
+---@field public registeredEvents table<string, boolean>
+---@field public events JourneyEvidenceProbeEntry[]
+---@field public count number
+---@field public stopReason? string
+---@field public stoppedAt? number
+
+---@class JourneyEvidenceProbeStatus
+---@field public active boolean
+---@field public kind? JourneyEvidenceProbeKind
+---@field public count number
+---@field public maxEvents number
+---@field public maxSeconds number
+---@field public maxCaptureBytes number
+---@field public captureBytes number
+---@field public probeEpoch? number
+---@field public stopReason? string
+---@field public tradeSuccessConstantAvailable? boolean
+---@field public registeredEvents table<string, boolean>
+---@field public events JourneyEvidenceProbeEntry[]
 
 -- Explicit, local-only evidence capture for later live Journey qualification.
 local MAX_EVENTS, MAX_SECONDS = 256, 1200
@@ -6,11 +127,11 @@ local MAX_CAPTURE_BYTES, MAX_TRADE_SLOTS, MAX_SAFE_INTEGER = 262144, 6, 90071992
 local MAX_PROBE_EPOCH = 0xffffffff
 local MAX_EVENT_STRING_BYTES = 128
 local probeEpoch = 0
-local IsSecret = issecretvalue or function()
+local IsSecret = issecretvalue or function() ---@type fun(value: any): boolean
     return false
 end
 
-local TRADE_EVENTS = {
+local TRADE_EVENTS = { ---@type table<string, true>
     UI_INFO_MESSAGE = true,
     UI_ERROR_MESSAGE = true,
     CHAT_MSG_SYSTEM = true,
@@ -26,7 +147,7 @@ local TRADE_EVENTS = {
     PLAYER_MONEY = true,
     BAG_UPDATE_DELAYED = true,
 }
-local TRANSPORT_EVENTS = {
+local TRANSPORT_EVENTS = { ---@type table<string, true>
     PLAYER_ENTERING_WORLD = true,
     PLAYER_LEAVING_WORLD = true,
     ZONE_CHANGED = true,
@@ -40,20 +161,28 @@ local TRANSPORT_EVENTS = {
 
 local frame = CreateFrame and CreateFrame("Frame")
 if frame and ns.Safety then ns.Safety.GuardFrame("journey-probe", frame) end
-local active, session
+-- `session` is set whenever `active` is true, and only read then; `UNSET` clears it.
+local UNSET = nil ---@type any
+local active, session ---@type boolean?, JourneyEvidenceProbeSession
 
+---@param value any
+---@return number? @The value when it is a readable, finite number.
 local function SafeNumber(value)
-    if not IsSecret(value) and type(value) == "number" and value == value and math.abs(value) < math.huge then
+    if not IsSecret(value) and type(value) == "number" and value == value and abs(value) < math.huge then
         return value
     end
 end
 
+---@param value any
+---@return boolean? @The value when it is a readable boolean.
 local function SafeBoolean(value)
     if not IsSecret(value) and type(value) == "boolean" then
         return value
     end
 end
 
+---@param value any
+---@return boolean|number|nil @The value when it is a readable boolean, 0 or 1.
 local function SafeFlag(value)
     local boolean = SafeBoolean(value)
     if boolean ~= nil then
@@ -65,12 +194,16 @@ local function SafeFlag(value)
     end
 end
 
+---@param value any
+---@param maximum number
+---@return string? @The start of the value when it is a readable string.
 local function SafeString(value, maximum)
     if not IsSecret(value) and type(value) == "string" then
         return value:sub(1, maximum)
     end
 end
 
+---@return number?
 local function ReadClock()
     if type(GetTime) ~= "function" then
         return nil
@@ -81,14 +214,12 @@ local function ReadClock()
     end
 end
 
+---@return string? scopeId @The scope Journey data is being collected into, when it is the configured one.
 local function CollectionScope()
     local config = ns.CLIENT_CONFIG
-    local statusOk, status = false, nil
-    if ns.JourneyJournal and type(ns.JourneyJournal.GetStatus) == "function" then
-        statusOk, status = pcall(ns.JourneyJournal.GetStatus)
-    end
+    local status = ns.JourneyJournal.GetStatus()
     local scope = type(config) == "table" and config.journeyMetadataScope
-    if not statusOk or type(status) ~= "table" or status.collection ~= true
+    if type(status) ~= "table" or status.collection ~= true
         or type(scope) ~= "table" or type(scope.id) ~= "string"
         or status.scopeId ~= scope.id then
         return nil
@@ -97,6 +228,7 @@ local function CollectionScope()
     return scope.id
 end
 
+---@param reason string
 local function Stop(reason)
     if not session then
         active = false
@@ -107,7 +239,7 @@ local function Stop(reason)
     session.stopReason = reason
     local now = ReadClock()
     session.stoppedAt = now
-    active, session = false, nil
+    active, session = false, UNSET
     if type(RaiderIO_JourneyEvidenceProbe) == "table" then
         RaiderIO_JourneyEvidenceProbe.active = false
         RaiderIO_JourneyEvidenceProbe.stopReason = reason
@@ -119,6 +251,8 @@ local function Stop(reason)
 end
 
 -- Conservative bound for serialized primitive tables, including escaped strings and table/key overhead.
+---@param value any
+---@return number
 local function CaptureBytes(value)
     local kind = type(value)
     if kind == "table" then
@@ -133,6 +267,9 @@ local function CaptureBytes(value)
     return 8
 end
 
+--- Adds a row to the capture, or stops the capture when it has reached one of its limits.
+---@param entry JourneyEvidenceProbeEntry
+---@return boolean appended
 local function Append(entry)
     if not active or not session then
         return false
@@ -169,6 +306,7 @@ local function Append(entry)
     return true
 end
 
+---@return JourneyEvidenceProbePosition
 local function ReadPosition()
     if type(UnitPosition) ~= "function" then
         return { status = "unavailable" }
@@ -178,9 +316,9 @@ local function ReadPosition()
         return { status = "unreadable" }
     end
 
-    local position = { status = "read" }
+    local position = { status = "read" } ---@type JourneyEvidenceProbePosition
     local values = { x, y, z, mapId }
-    local names = { "x", "y", "z", "mapId" }
+    local names = { "x", "y", "z", "mapId" } ---@type string[]
     local found, coordinatesFound = false, 0
     for index = 1, 4 do
         local value = values[index]
@@ -208,8 +346,9 @@ local function ReadPosition()
     return position
 end
 
+---@return JourneyEvidenceProbeEntry @A transport sample.
 local function Sample()
-    local inVehicle, onTaxi
+    local inVehicle, onTaxi ---@type boolean?, boolean?
     local inVehicleStatus, onTaxiStatus = "unknown", "unknown"
     if type(UnitInVehicle) == "function" then
         local ok, value = pcall(UnitInVehicle, "player")
@@ -226,7 +365,7 @@ local function Sample()
         end
     end
 
-    local build, version, buildDate, interfaceVersion
+    local build, version, buildDate, interfaceVersion ---@type string?, string?, string?, number?
     if type(GetBuildInfo) == "function" then
         local ok, a, b, c, d = pcall(GetBuildInfo)
         if ok then
@@ -254,10 +393,15 @@ local function Sample()
     }
 end
 
+---@param value any
+---@return number? @The value when it is a readable whole number that is not negative.
 local function Integer(value)
     local number = SafeNumber(value)
-    return number and number >= 0 and number <= MAX_SAFE_INTEGER and number == math.floor(number) and number or nil
+    return number and number >= 0 and number <= MAX_SAFE_INTEGER and number == floor(number) and number or nil
 end
+
+---@param fn? fun(): number @A game function that may be missing.
+---@return JourneyEvidenceProbeReading
 local function Scalar(fn)
     if type(fn) ~= "function" then return { status = "unavailable" } end
     local ok, value = pcall(fn)
@@ -266,18 +410,20 @@ local function Scalar(fn)
     local number = Integer(value)
     return number and { status = "read", value = number } or { status = "unknown" }
 end
+
+---@return JourneyEvidenceProbePartner
 local function TradePartner()
     if type(UnitGUID) ~= "function" then return { status = "unavailable" } end
     local ok, value = pcall(UnitGUID, "NPC")
     if not ok then return { status = "unreadable" } end
     if IsSecret(value) then return { status = "secret" } end
     local guid = SafeString(value, 128)
-    local realm, player
+    local realm, player ---@type string?, string?
     if guid then realm, player = guid:match("^Player%-([1-9]%d*)%-(%x%x%x%x%x%x%x%x)$") end
     if not realm or tonumber(realm) > MAX_PROBE_EPOCH or tonumber(player, 16) == 0 then return { status = "unknown" } end
-    local result = { status = "read", guid = guid, nameStatus = "unavailable" }
+    local result = { status = "read", guid = guid, nameStatus = "unavailable" } ---@type JourneyEvidenceProbePartner
     if type(UnitFullName) == "function" then
-        local named, name, server = pcall(UnitFullName, "NPC")
+        local named, name, server = pcall(UnitFullName, "NPC") ---@type boolean, string?, string?
         if named and not IsSecret(name) and not IsSecret(server) then
             if type(name) ~= "string" or #name > 128 then name = nil end
             if type(server) ~= "string" or #server > 128 then server = nil end
@@ -288,15 +434,19 @@ local function TradePartner()
     end
     return result
 end
+
+---@param fn? function @The game function that reads one side of the trade window. It may be missing.
+---@param itemIdPosition 7|8 @Which of its results is the item ID.
+---@return JourneyEvidenceProbeTradeItem[]
 local function TradeItems(fn, itemIdPosition)
-    local items = {}
+    local items = {} ---@type JourneyEvidenceProbeTradeItem[]
     for slot = 1, MAX_TRADE_SLOTS do
-        local item = { slot = slot, status = "unavailable" }
+        local item = { slot = slot, status = "unavailable" } ---@type JourneyEvidenceProbeTradeItem
         if type(fn) == "function" then
             local ok, name, _, quantity, _, _, _, seventh, eighth = pcall(fn, slot)
             if not ok then item.status = "unreadable"
             else
-                local id
+                local id ---@type any
                 if itemIdPosition == 7 then id = seventh else id = eighth end
                 if IsSecret(name) or IsSecret(quantity) or IsSecret(id) then item.status = "secret"
                 elseif name == nil and quantity == nil and id == nil then item.status = "empty"
@@ -312,6 +462,8 @@ local function TradeItems(fn, itemIdPosition)
     end
     return items
 end
+
+---@return JourneyEvidenceProbeTradeSnapshot
 local function TradeSnapshot()
     if not session.trade then return { status = "no-open-trade" } end
     return { status = "read", partner = TradePartner(), incoming = TradeItems(GetTradeTargetItemInfo, 7),
@@ -320,6 +472,9 @@ local function TradeSnapshot()
 end
 
 -- Raw event observations only: never coerce a secret value, truncate an identity, or infer a transport.
+---@param value any
+---@param expected "string"|"number"|"boolean"
+---@return JourneyEvidenceProbeReading
 local function EventValue(value, expected)
     if IsSecret(value) then return { status = "secret" } end
     if value == nil then return { status = "unavailable" } end
@@ -329,8 +484,10 @@ local function EventValue(value, expected)
     return { status = "read", value = value }
 end
 
+---@param event string
+---@param ... any @The arguments of the event.
 local function RecordEvent(event, ...)
-    local entry = { event = event }
+    local entry = { event = event } ---@type JourneyEvidenceProbeEntry
     if session.kind == "trade" then
         if event == "TRADE_SHOW" then
             session.tradeCounter = session.tradeCounter + 1
@@ -342,6 +499,7 @@ local function RecordEvent(event, ...)
             entry.tradeSnapshot = TradeSnapshot()
         end
     end
+    ---@param message any
     local function RecordTradeSuccess(message)
         local success = rawget(_G, "ERR_TRADE_COMPLETE")
         if not IsSecret(success) and success ~= nil and not IsSecret(message) then
@@ -370,7 +528,7 @@ local function RecordEvent(event, ...)
     elseif event == "UNIT_ENTERING_VEHICLE" or event == "UNIT_ENTERED_VEHICLE"
         or event == "UNIT_EXITING_VEHICLE" or event == "UNIT_EXITED_VEHICLE" then
         local unit, showVehicleFrame, isControlSeat, indicator, guid, mayChooseExit, hasPitch = ...
-        local payload = { unitTarget = EventValue(unit, "string") }
+        local payload = { unitTarget = EventValue(unit, "string") } ---@type JourneyEvidenceProbeVehiclePayload
         if payload.unitTarget.status == "read" then
             entry.playerUnit = payload.unitTarget.value == "player"
         else entry.playerUnitStatus = payload.unitTarget.status end
@@ -388,6 +546,9 @@ local function RecordEvent(event, ...)
     if session and (event == "TRADE_CLOSED" or event == "TRADE_REQUEST_CANCEL") then session.trade = nil end
 end
 
+---@param _ any
+---@param event string @A game event, or "sample".
+---@param ... any
 local function OnEvent(_, event, ...)
     if not active then
         return
@@ -416,9 +577,13 @@ if type(RaiderIO_JourneyEvidenceProbe) == "table" and RaiderIO_JourneyEvidencePr
     RaiderIO_JourneyEvidenceProbe.stopReason = RaiderIO_JourneyEvidenceProbe.stopReason or "reloaded"
 end
 
+---@class JourneyEvidenceProbe
 local probe = {}
 ns.JourneyEvidenceProbe = probe
 
+---@param kind? string @"trade" or "transport".
+---@return boolean started
+---@return string? issue
 function probe.Start(kind)
     if kind ~= "trade" and kind ~= "transport" then
         return false, "use trade or transport"
@@ -440,11 +605,12 @@ function probe.Start(kind)
 
     if probeEpoch >= MAX_PROBE_EPOCH then return false, "probe epoch limit reached" end
     probeEpoch = probeEpoch + 1
-    local registeredEvents = {}
+    local registeredEvents = {} ---@type table<string, boolean>
     session = { kind = kind, scope = scope, startedAt = now, events = {}, registeredEvents = registeredEvents,
         bytes = 0, tradeCounter = 0, epoch = probeEpoch }
     active = true
     local constant = rawget(_G, "ERR_TRADE_COMPLETE")
+    ---@type JourneyEvidenceProbeSaved
     RaiderIO_JourneyEvidenceProbe = {
         version = 1,
         active = true,
@@ -462,8 +628,7 @@ function probe.Start(kind)
     }
     frame:UnregisterAllEvents()
     for event in pairs(kind == "trade" and TRADE_EVENTS or TRANSPORT_EVENTS) do
-        local ok, registered = pcall(frame.RegisterEvent, frame, event)
-        session.registeredEvents[event] = ok and registered ~= false
+        session.registeredEvents[event] = ns.coreutil.FrameRegisterEvent(frame, event)
     end
     RaiderIO_JourneyEvidenceProbe.registeredEvents = session.registeredEvents
     -- Reserve metadata and stop-reason overhead before accepting bounded rows.
@@ -472,6 +637,8 @@ function probe.Start(kind)
     return true
 end
 
+---@return boolean recorded
+---@return string message
 function probe.Sample()
     if not active then
         return false, "probe is not active"
@@ -481,6 +648,8 @@ function probe.Sample()
     return Append(sample), "sample recorded"
 end
 
+---@return boolean stopped
+---@return string? issue
 function probe.Stop()
     if not active then
         return false, "probe is not active"
@@ -489,6 +658,7 @@ function probe.Stop()
     return true
 end
 
+---@return JourneyEvidenceProbeStatus
 function probe.GetStatus()
     local saved = type(RaiderIO_JourneyEvidenceProbe) == "table" and RaiderIO_JourneyEvidenceProbe or nil
     if active and CollectionScope() ~= session.scope then
@@ -518,6 +688,11 @@ function probe.GetStatus()
     }
 end
 
+--- Runs one action of the `/raiderio journey probe` command.
+---@param action? string @"start", "sample", "stop" or "status".
+---@param kind? string @For "start": "trade" or "transport".
+---@return boolean accepted
+---@return string|JourneyEvidenceProbeStatus|nil result @The status, or a message for the player.
 function probe.Command(action, kind)
     if action == "start" then
         return probe.Start(kind)

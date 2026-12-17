@@ -25,6 +25,7 @@ local CALIBRATED_CELLS = 18
 local DEFINITION_VERSION = 1
 local FIXED_PACKET_VERSION, VARIABLE_PACKET_VERSION = 1, 2
 local CALIBRATED_PACKET_VERSION = 3
+---@type table<LibClientBeaconOpticalFormat, number>
 local TRANSPORT_VERSIONS = { ["cells-v1"] = FIXED_PACKET_VERSION, ["cells-v2"] = VARIABLE_PACKET_VERSION, ["cells-v3"] = CALIBRATED_PACKET_VERSION }
 local MIN_PACKET_BYTES, MAX_PACKET_BYTES = PACKET_OVERHEAD + 1, 512
 local MAX_GRID_DIMENSION, MAX_CELL_PIXELS, MAX_OFFSET_PIXELS = 1024, 4, 8192
@@ -33,24 +34,37 @@ local MIN_HOLD_MS, MAX_HOLD_MS = 1000 / 30, 1000
 local DEFAULT_CYCLES = 2
 local UINT32 = 4294967296
 
+---@param value any @Untrusted.
+---@param low number
+---@param high number
+---@return boolean @Whether the value is a whole number from `low` to `high`.
 local function Integer(value, low, high)
-    return type(value) == "number" and value == math.floor(value) and value >= low and value <= high
+    return type(value) == "number" and value == floor(value) and value >= low and value <= high
 end
 
+---@param options LibClientBeaconPacketOptions
+---@param message? LibClientBeaconQueuedMessage
+---@param session number @Reported for a message that has no session of its own yet.
 local function Interrupted(options, message, session)
     if options.Observe and message then
         options.Observe("interrupted", message.eventType, message.kind, message.sessionId or session)
     end
 end
 
+---@param value number
+---@return string bytes @Two bytes, big-endian.
 local function U16(value)
-    return string.char(math.floor(value / 256) % 256, value % 256)
+    return string.char(floor(value / 256) % 256, value % 256)
 end
 
+---@param value number
+---@return string bytes @Four bytes, big-endian.
 local function U32(value)
-    return U16(math.floor(value / 65536)) .. U16(value % 65536)
+    return U16(floor(value / 65536)) .. U16(value % 65536)
 end
 
+---@param bytes string
+---@return number crc CRC-16/CCITT-FALSE: poly 0x1021, init 0xFFFF, no reflection, no xorout.
 local function CRC16(bytes)
     local crc = 65535
     for index = 1, #bytes do
@@ -62,7 +76,7 @@ local function CRC16(bytes)
     return crc
 end
 
-local crcTable = {}
+local crcTable = {} ---@type table<number, number> @The CRC-32 of each byte value, 0 to 255.
 for value = 0, 255 do
     local crc = value
     for _ = 1, 8 do
@@ -71,6 +85,8 @@ for value = 0, 255 do
     crcTable[value] = crc
 end
 
+---@param bytes string
+---@return number crc CRC-32/IEEE.
 local function CRC32(bytes)
     local crc = 0xFFFFFFFF
     for index = 1, #bytes do
@@ -79,6 +95,66 @@ local function CRC32(bytes)
     return bxor(crc, 0xFFFFFFFF) % UINT32
 end
 
+---@alias LibClientBeaconOpticalFormat
+---|"cells-v1" @Fixed-size packets.
+---|"cells-v2" @Variable-size packets.
+---|"cells-v3" @Variable-size packets with RGB4 calibration cells.
+
+---@alias LibClientBeaconAnchorX "left"|"middle"|"right"
+
+---@alias LibClientBeaconAnchorY "top"|"middle"|"bottom"
+
+---@class LibClientBeaconGeometry
+---@field public columns number @Whole number, 1 to 1024.
+---@field public rows number @Whole number, 1 to 1024.
+---@field public cellWidthPx number @Physical pixels, 1 to 4.
+---@field public cellHeightPx number @Physical pixels, 1 to 4.
+
+---@class LibClientBeaconEncoding
+---@field public mode "mono"|"rgb"
+---@field public bitsPerChannel number @1, 2, 4 or 8. `mono` requires 1 and `cells-v3` requires `rgb` with 4.
+
+---@class LibClientBeaconPlacement
+---@field public anchorX LibClientBeaconAnchorX
+---@field public anchorY LibClientBeaconAnchorY
+---@field public offsetXPx number @Added after anchoring, positive to the right. Whole number, -8192 to 8192.
+---@field public offsetYPx number @Added after anchoring, positive downwards. Whole number, -8192 to 8192.
+
+---@class LibClientBeaconTiming @How long a packet stays visible. Both conditions must hold.
+---@field public minHoldFrames number @Rendered frames, 2 to 8.
+---@field public minHoldMs number @Milliseconds, 1000/30 to 1000.
+
+---@class LibClientBeaconDefinition @A packet transport definition, as the owner supplies it.
+---@field public definitionVersion number @Must be 1.
+---@field public opticalFormat LibClientBeaconOpticalFormat
+---@field public geometry LibClientBeaconGeometry
+---@field public encoding LibClientBeaconEncoding
+---@field public placement LibClientBeaconPlacement
+---@field public timing LibClientBeaconTiming
+
+---@class LibClientBeaconLayout @The validated copy of a definition, which `ValidatePacketDefinition` returns.
+---@field public columns number
+---@field public rows number
+---@field public cellWidth number @Physical pixels.
+---@field public cellHeight number @Physical pixels.
+---@field public width number @The whole rectangle, in physical pixels.
+---@field public height number @The whole rectangle, in physical pixels.
+---@field public channels number @1 for `mono`, 3 for `rgb`.
+---@field public bits number @Bits per channel.
+---@field public capacity number @Bytes in the largest packet, 25 to 512.
+---@field public referenceCells number @Leading cells that carry no data: 4, or 18 for `cells-v3`.
+---@field public version number @The packet version: 1, 2 or 3.
+---@field public anchorX LibClientBeaconAnchorX
+---@field public anchorY LibClientBeaconAnchorY
+---@field public offsetX number @Physical pixels.
+---@field public offsetY number @Physical pixels.
+---@field public minHoldFrames number
+---@field public minHoldMs number
+
+--- Checks every field of a definition and copies it into a layout.
+---@param value LibClientBeaconDefinition @Untrusted.
+---@return LibClientBeaconLayout? layout
+---@return string? reason @Why the definition was refused.
 local function ValidateDefinition(value)
     if type(value) ~= "table" or value.definitionVersion ~= DEFINITION_VERSION or not TRANSPORT_VERSIONS[value.opticalFormat] then
         return nil, "unsupported beacon transport definition"
@@ -116,7 +192,7 @@ local function ValidateDefinition(value)
     end
     local channels = e.mode == "rgb" and 3 or 1
     local referenceCells = value.opticalFormat == "cells-v3" and CALIBRATED_CELLS or REFERENCE_CELLS
-    local capacity = math.floor((g.columns * g.rows - referenceCells) * channels * e.bitsPerChannel / 8)
+    local capacity = floor((g.columns * g.rows - referenceCells) * channels * e.bitsPerChannel / 8)
     if not Integer(capacity, MIN_PACKET_BYTES, MAX_PACKET_BYTES) then
         return nil, "beacon packet capacity must be 25-512 bytes"
     end
@@ -144,28 +220,99 @@ end
 
 lib.ValidatePacketDefinition = ValidateDefinition
 
+---@class LibClientBeaconPacketOptions @The callbacks a packet transport uses.
+---@field public Debug fun(text: string) @Prints a line for the user.
+---@field public Subscribe fun(callback: fun(), ...: string) @Calls back on each of the named game events.
+---@field public Unsubscribe fun(callback: fun())
+---@field public Trace? fun(stage: string, bytes?: string, details?: LibClientBeaconTraceDetails) @Receives every step, with the bytes when there are any.
+---@field public Observe? fun(stage: LibClientBeaconStage, eventType?: number, kind?: number, sessionId?: number) @Scalar sender counts only.
+
+---@class LibClientBeaconMessage @What `QueueMessage` accepts. The transport queues a copy, with every other field the caller set.
+---@field public bytes? string @The application bytes, at most 65531. Without them `Build` supplies them.
+---@field public Build? fun(referenceTime: number, queued: LibClientBeaconQueuedMessage): string? @Runs once, when the message is first sent. Packet ages count from `referenceTime`. Anything but a string drops the message.
+---@field public GetSize? fun(message: LibClientBeaconMessage): number @The byte length `Build` will return, for admission. Without it the maximum is reserved.
+---@field public priority? number @Lower values are sent first. Defaults to 0.
+---@field public urgent? boolean @May interrupt a bulk message between packets. Urgent and bulk messages have separate limits.
+---@field public cycles? number @Complete passes to send: 1 or 2. Defaults to 2.
+---@field public pauseAfter? number @Seconds that bulk messages wait once this one has completed.
+---@field public restartOnInterrupt? boolean @`false` keeps the message's position on a world or display change. Defaults to starting over.
+---@field public dropOnInterrupt? boolean @Abandons the message on a world or display change.
+---@field public timing? LibClientBeaconTiming @Replaces the definition's hold timing for this message.
+---@field public definition? LibClientBeaconDefinition @Paints this message in another definition.
+---@field public eventType? number @Passed to `Observe`.
+---@field public kind? number @Passed to `Observe` and `Trace`.
+---@field public key? string @Passed to `Trace`.
+
+---@class LibClientBeaconQueuedMessage : LibClientBeaconMessage @The transport's copy of a message, as `InspectQueue` shows it.
+---@field public layout? LibClientBeaconLayout @The validated copy of the message's own definition, which replaces `definition`.
+---@field public frozen? string @The application bytes followed by their CRC32. This and the fields below are set when the message is first sent.
+---@field public referenceAt? number @The `GetTime()` that packet ages count from.
+---@field public messageId? number
+---@field public sessionId? number @The sender session the message was built in.
+---@field public offset? number @Bytes of `frozen` already painted in this pass.
+---@field public cycle? number @The pass being painted, starting at 1.
+
+---@class LibClientBeaconActiveMessage : LibClientBeaconQueuedMessage @The message being sent, or the bulk message that an urgent one interrupted. Its bytes are final.
+---@field public frozen string
+---@field public referenceAt number
+---@field public messageId number
+---@field public sessionId number
+---@field public offset number
+---@field public cycle number
+---@field public firstPassCounted? boolean @`Observe` has been told about the first pass.
+
+---@class LibClientBeaconPacketStatus : LibClientBeaconStatus @What a packet transport's `GetStatus` returns. The counters are cumulative and survive `Reset`.
+---@field public nextSequence number @Always 0: a packet transport numbers no events.
+---@field public queued number @Urgent messages held, including the one being sent.
+---@field public streamPending number @Bulk messages held, including the one being sent or interrupted.
+---@field public dropped number @Messages dropped since load.
+---@field public lastEmitAt? number @`GetTime()` when the last packet was painted.
+---@field public transportVersion number @The packet version of the configured definition.
+---@field public configurationError? string
+---@field public packetBytes? number @The packet capacity. This and the four sizes below are missing without a valid definition.
+---@field public queuedBytes number @Bytes held by every queued message, including each CRC32.
+---@field public cellWidthPx? number
+---@field public cellHeightPx? number
+---@field public beaconWidthPx? number
+---@field public beaconHeightPx? number
+---@field public sessionId number @The random sender session id that every packet carries.
+---@field public messagesStarted number
+---@field public messagesCompleted number @Messages whose every pass and final hold finished.
+---@field public packetsPainted number
+---@field public holdsCompleted number
+---@field public payloadBytes number @Message bytes painted, including repeats and each CRC32.
+
+--- Creates an independent sender with its own frame. It doesn't acquire the library's owner.
+---@param options LibClientBeaconPacketOptions
+---@param definition LibClientBeaconDefinition @An invalid one leaves `ConfigurationError` set.
+---@return LibClientBeaconPacketTransport transport
 function lib.CreatePacketTransport(options, definition)
     local layout, configurationError = ValidateDefinition(definition)
     -- `layout` is what the cells currently paint; a message may carry its own for one send.
     local configured = layout
+    ---@class LibClientBeaconPacketTransport @The configurable packet sender. Application bytes are opaque to it.
+    ---@field public TransportVersion number @The packet version of the configured definition: 1, 2 or 3.
+    ---@field public ConfigurationError? string @Why the definition was refused. While it is set, every message is refused.
     local api = {
         TransportVersion = layout and layout.version or FIXED_PACKET_VERSION,
         CRC16 = CRC16,
         CRC32 = CRC32,
         ConfigurationError = configurationError,
     }
-    local frame, cells, current, paused = nil, {}, nil, nil
-    local waiting, nextMessage, dropped, lastEmitAt = {}, 1, 0, nil
-    local session = math.random(0, 65535) * 65536 + math.random(0, 65535)
+    local frame, cells, current, paused = nil, {}, nil, nil ---@type Frame?, Texture[], LibClientBeaconActiveMessage?, LibClientBeaconActiveMessage?
+    local waiting, nextMessage, dropped, lastEmitAt = {}, 1, 0, nil ---@type LibClientBeaconQueuedMessage[], number, number, number?
+    local session = random(0, 65535) * 65536 + random(0, 65535)
     if session == 0 then
         session = 1
     end
     local shownAt, shownFrames, generation, pausing = 0, 0, 0, false
-    local appliedWidth, appliedHeight, geometryDirty, listening = nil, nil, true, false
-    local Continue
+    local appliedWidth, appliedHeight, geometryDirty, listening = nil, nil, true, false ---@type number?, number?, boolean, boolean
+    local Continue ---@type fun()
     local suspended = false
     local counts = { messagesStarted = 0, messagesCompleted = 0, packetsPainted = 0, holdsCompleted = 0, payloadBytes = 0 }
 
+    ---@param reason string
+    ---@param quiet? boolean @Trace it without telling the user.
     local function Diagnostic(reason, quiet)
         if options.Trace then
             options.Trace("transport-error", nil, { sessionId = session, reason = reason })
@@ -175,6 +322,8 @@ function lib.CreatePacketTransport(options, definition)
         end
     end
 
+    ---@return number? width @Physical pixels. Nothing when the client doesn't report a usable screen size.
+    ---@return number? height
     function api.GetScreenPixels()
         if type(GetPhysicalScreenSize) ~= "function" then
             return nil
@@ -185,17 +334,24 @@ function lib.CreatePacketTransport(options, definition)
         end
     end
 
+    ---@return string placement @Such as `"middle-right"`, or `"invalid"` without a valid definition.
+    ---@return LibClientBeaconAlignment horizontal
+    ---@return LibClientBeaconAlignment vertical
     function api.GetPlacement()
         if not configured then
             return "invalid", "start", "start"
         end
-        local horizontal = { left = "start", middle = "center", right = "end" }
-        local vertical = { top = "start", middle = "center", bottom = "end" }
+        local horizontal = { left = "start", middle = "center", right = "end" } ---@type table<LibClientBeaconAnchorX, LibClientBeaconAlignment>
+        local vertical = { top = "start", middle = "center", bottom = "end" } ---@type table<LibClientBeaconAnchorY, LibClientBeaconAlignment>
         return configured.anchorY .. "-" .. configured.anchorX,
             horizontal[configured.anchorX],
             vertical[configured.anchorY]
     end
 
+    --- Places a layout on the screen.
+    ---@param target? LibClientBeaconLayout @Defaults to the layout the cells paint.
+    ---@return number|false width @The screen width, or false when the screen size is unknown or the rectangle would leave the screen.
+    ---@return number ... @After a width: the screen height, then the rectangle's left and top edges in physical pixels from the screen's top left.
     local function GetGeometry(target)
         local width, height = api.GetScreenPixels()
         if not width or not height then
@@ -204,10 +360,10 @@ function lib.CreatePacketTransport(options, definition)
         target = target or layout
         assert(target)
         local x = target.anchorX == "right" and width - target.width
-            or target.anchorX == "middle" and math.floor((width - target.width) / 2)
+            or target.anchorX == "middle" and floor((width - target.width) / 2)
             or 0
         local y = target.anchorY == "bottom" and height - target.height
-            or target.anchorY == "middle" and math.floor((height - target.height) / 2)
+            or target.anchorY == "middle" and floor((height - target.height) / 2)
             or 0
         x, y = x + target.offsetX, y + target.offsetY
         if x < 0 or y < 0 or x + target.width > width or y + target.height > height then
@@ -216,6 +372,7 @@ function lib.CreatePacketTransport(options, definition)
         return width, height, x, y
     end
 
+    ---@return boolean applied
     local function ApplyGeometry()
         local width, height, x, y = GetGeometry()
         if not width or not height then
@@ -241,12 +398,13 @@ function lib.CreatePacketTransport(options, definition)
         return true
     end
 
+    --- Sizes the frame and the cells for the layout, and hides every cell.
     local function LayoutCells()
         assert(frame)
         assert(layout)
         frame:SetSize(layout.width, layout.height)
         local count = layout.columns * layout.rows
-        for index = 1, math.max(count, #cells) do
+        for index = 1, max(count, #cells) do
             local texture = cells[index]
             if index <= count then
                 if not texture then
@@ -262,7 +420,7 @@ function lib.CreatePacketTransport(options, definition)
                     frame,
                     "TOPLEFT",
                     (index - 1) % layout.columns * layout.cellWidth,
-                    -math.floor((index - 1) / layout.columns) * layout.cellHeight
+                    -floor((index - 1) / layout.columns) * layout.cellHeight
                 )
                 texture:SetColorTexture(0, 0, 0, 1)
                 texture:Hide()
@@ -293,6 +451,8 @@ function lib.CreatePacketTransport(options, definition)
     end
 
     -- An idle owner can reuse one bounded texture pool across sequential optical profiles.
+    ---@param value LibClientBeaconDefinition
+    ---@return boolean accepted, string? reason
     function api.ConfigureDefinition(value)
         if current or paused or pausing or #waiting > 0 then
             return false, "transport busy"
@@ -313,6 +473,7 @@ function lib.CreatePacketTransport(options, definition)
 
     -- Repaint the cells for the next message's layout. Every packet of a message uses one layout,
     -- so a message with its own definition never changes how the others are painted.
+    ---@param target? LibClientBeaconLayout
     local function Activate(target)
         if target == layout then
             return
@@ -325,11 +486,12 @@ function lib.CreatePacketTransport(options, definition)
         end
     end
 
+    ---@param bytes string @One packet.
     local function Paint(bytes)
         assert(layout)
         local levels, bitOffset = 2 ^ layout.bits - 1, 0
         local activeCells = layout.version ~= FIXED_PACKET_VERSION
-                and layout.referenceCells + math.ceil(#bytes * 8 / (layout.channels * layout.bits))
+                and layout.referenceCells + ceil(#bytes * 8 / (layout.channels * layout.bits))
             or layout.columns * layout.rows
         for index = 1, layout.columns * layout.rows do
             local texture = cells[index]
@@ -340,19 +502,19 @@ function lib.CreatePacketTransport(options, definition)
                 texture:SetColorTexture(value, value, value, 1)
                 texture:Show()
             elseif index <= layout.referenceCells then
-                local value = math.floor((index - REFERENCE_CELLS) * 255 / 15 + 0.5) / 255
+                local value = floor((index - REFERENCE_CELLS) * 255 / 15 + 0.5) / 255
                 texture:SetColorTexture(value, value, value, 1)
                 texture:Show()
             else
-                local color = {}
+                local color = {} ---@type number[]
                 for channel = 1, layout.channels do
                     local value = 0
                     for _ = 1, layout.bits do
-                        local byte = bytes:byte(math.floor(bitOffset / 8) + 1) or 0
-                        value = value * 2 + math.floor(byte / 2 ^ (7 - bitOffset % 8)) % 2
+                        local byte = bytes:byte(floor(bitOffset / 8) + 1) or 0
+                        value = value * 2 + floor(byte / 2 ^ (7 - bitOffset % 8)) % 2
                         bitOffset = bitOffset + 1
                     end
-                    color[channel] = math.floor(value * 255 / levels + 0.5) / 255
+                    color[channel] = floor(value * 255 / levels + 0.5) / 255
                 end
                 texture:SetColorTexture(color[1], color[2] or color[1], color[3] or color[1], 1)
                 texture:Show()
@@ -360,6 +522,7 @@ function lib.CreatePacketTransport(options, definition)
         end
     end
 
+    ---@param message? LibClientBeaconActiveMessage
     local function Restart(message)
         if message and message.restartOnInterrupt ~= false then
             message.offset, message.cycle = 0, 1
@@ -372,6 +535,8 @@ function lib.CreatePacketTransport(options, definition)
         end
         geometryDirty = true
         -- A message that asked to be dropped is abandoned whole: what it painted may not have been seen.
+        ---@param message? LibClientBeaconQueuedMessage
+        ---@return boolean? abandoned
         local function Abandoned(message)
             if message and message.dropOnInterrupt then
                 Interrupted(options, message, session)
@@ -393,6 +558,7 @@ function lib.CreatePacketTransport(options, definition)
         Restart(paused)
     end
 
+    ---@param enabled boolean
     local function Listen(enabled)
         if enabled == listening then
             return
@@ -405,10 +571,13 @@ function lib.CreatePacketTransport(options, definition)
         end
     end
 
+    ---@return boolean valid @Whether the configured rectangle fits on the screen.
     function api.ValidatePlacement()
         return configured and GetGeometry(configured) and true or false
     end
 
+    --- Suspending clears all work and refuses messages until it is lifted.
+    ---@param value boolean
     function api.SetSuspended(value)
         suspended = value == true
         if suspended then
@@ -416,6 +585,7 @@ function lib.CreatePacketTransport(options, definition)
         end
     end
 
+    --- Clears all work and hides the renderer. The counters and message identity carry on.
     function api.Reset()
         for _, message in ipairs(waiting) do
             Interrupted(options, message, session)
@@ -437,6 +607,8 @@ function lib.CreatePacketTransport(options, definition)
         Listen(false)
     end
 
+    ---@param message LibClientBeaconMessage|LibClientBeaconQueuedMessage
+    ---@return number bytes @What the message holds or reserves in the queue, including its CRC32.
     local function MessageSize(message)
         if message.frozen then
             return #message.frozen
@@ -451,8 +623,10 @@ function lib.CreatePacketTransport(options, definition)
         return MAX_APPLICATION_BYTES + 4
     end
 
+    ---@return number urgent, number bulk, number bytes
     local function QueueUsage()
         local urgent, bulk, bytes = 0, 0, 0
+        ---@param message? LibClientBeaconQueuedMessage
         local function Add(message)
             if message then
                 if message.urgent then
@@ -471,8 +645,11 @@ function lib.CreatePacketTransport(options, definition)
         return urgent, bulk, bytes
     end
 
+    --- Takes the waiting message with the lowest priority value.
+    ---@param urgentOnly boolean
+    ---@return LibClientBeaconActiveMessage? message @It becomes the current message, and `Prepare` sets its fields before a packet is shown.
     local function Select(urgentOnly)
-        local selected, priority
+        local selected, priority ---@type number?, number @`priority` is set together with `selected`.
         for index, message in ipairs(waiting) do
             if (not urgentOnly or message.urgent) and (not selected or (message.priority or 0) < priority) then
                 selected, priority = index, message.priority or 0
@@ -483,13 +660,16 @@ function lib.CreatePacketTransport(options, definition)
         end
     end
 
+    --- Builds a message's bytes and freezes them, once.
+    ---@param message LibClientBeaconQueuedMessage
+    ---@return boolean prepared @False when the message was dropped.
     local function Prepare(message)
         if message.frozen then
             return true
         end
         local reference = GetTime()
         local bytes = message.bytes
-        if bytes == nil then
+        if bytes == nil and message.Build then
             local ok, result = pcall(message.Build, reference, message)
             bytes = ok and result or nil
         end
@@ -503,7 +683,7 @@ function lib.CreatePacketTransport(options, definition)
         end
         if nextMessage >= UINT32 then
             -- A new random session prevents identity reuse on message-counter wrap.
-            session = (session + math.random(1, 65535)) % UINT32
+            session = (session + random(1, 65535)) % UINT32
             if session == 0 then
                 session = 1
             end
@@ -564,7 +744,7 @@ function lib.CreatePacketTransport(options, definition)
             end
         end
         assert(current)
-        local age = math.floor((GetTime() - current.referenceAt) * 1000 + 0.5)
+        local age = floor((GetTime() - current.referenceAt) * 1000 + 0.5)
         if not Integer(age, 0, UINT32 - 1) then
             dropped = dropped + 1
             if options.Observe then
@@ -687,11 +867,13 @@ function lib.CreatePacketTransport(options, definition)
         ShowPacket()
     end
 
+    ---@param message LibClientBeaconMessage @Untrusted.
+    ---@return boolean valid
     local function ValidateMessage(message)
         if type(message) ~= "table"
             or (type(message.bytes) ~= "string" and type(message.Build) ~= "function")
             or (message.bytes ~= nil and (type(message.bytes) ~= "string" or #message.bytes > MAX_APPLICATION_BYTES))
-            or (message.priority ~= nil and (type(message.priority) ~= "number" or message.priority ~= message.priority or math.abs(
+            or (message.priority ~= nil and (type(message.priority) ~= "number" or message.priority ~= message.priority or abs(
                 message.priority
             ) == math.huge))
             or (message.cycles ~= nil and message.cycles ~= 1 and message.cycles ~= 2)
@@ -715,6 +897,8 @@ function lib.CreatePacketTransport(options, definition)
     end
 
     -- Admit a batch atomically before any builder or rendering callback can run.
+    ---@param messages LibClientBeaconMessage[]
+    ---@return boolean accepted, string? reason
     function api.QueueMessages(messages)
         if suspended then
             return false, "transport suspended"
@@ -749,7 +933,7 @@ function lib.CreatePacketTransport(options, definition)
         end
         -- Admission validates the current display without moving a packet still being held.
         -- ShowPacket applies placement only after both hold conditions are satisfied.
-        local layouts = {}
+        local layouts = {} ---@type LibClientBeaconLayout[]
         for index, message in ipairs(messages) do
             layouts[index] = message.definition and ValidateDefinition(message.definition) or configured
             if not GetGeometry(layouts[index]) then
@@ -760,7 +944,9 @@ function lib.CreatePacketTransport(options, definition)
         end
         CreateFrameOnce()
         for index, message in ipairs(messages) do
-            local pending = {}
+            local pending = {} ---@type table<string, any> @A shallow copy, which becomes a `LibClientBeaconQueuedMessage`.
+            ---@param key string
+            ---@param value any
             for key, value in pairs(message) do
                 pending[key] = value
             end
@@ -784,24 +970,32 @@ function lib.CreatePacketTransport(options, definition)
         return true
     end
 
+    ---@param message LibClientBeaconMessage
+    ---@return boolean accepted, string? reason
     function api.QueueMessage(message)
         return api.QueueMessages({ message })
     end
 
     -- Trusted owner hook. Both current and paused work have immutable encoded bytes.
+    ---@generic A, B
+    ---@param visitor fun(current: LibClientBeaconActiveMessage?, waiting: LibClientBeaconQueuedMessage[], paused: LibClientBeaconActiveMessage?): A?, B?
+    ---@return A, B @What the visitor returned.
     function api.InspectQueue(visitor)
         return visitor(current, waiting, paused)
     end
 
+    ---@return number count @Messages held, including the one being sent.
     function api.Pending()
         local urgent, bulk = QueueUsage()
         return urgent + bulk
     end
 
+    --- Defers repositioning to the next packet.
     function api.InvalidateGeometry()
         geometryDirty = true
     end
 
+    ---@return LibClientBeaconPacketStatus status
     function api.GetStatus()
         local urgent, bulk, queuedBytes = QueueUsage()
         local status = {
