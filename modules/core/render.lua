@@ -97,7 +97,9 @@ render.Flags = {
     SHOW_NAME = 4096,
     SHOW_LFD = 8192,
     -- ignore modifier state logic processing
-    IGNORE_MOD = 16384
+    IGNORE_MOD = 16384,
+    -- the modifier adds summary lines only, never each raid's bosses
+    MOD_SUMMARY_ONLY = 32768
 }
 
 ---@class RenderPreset
@@ -915,8 +917,10 @@ function render:UpdateTooltip(tooltip, state)
                 if showHeader and not isExtendedProfile then
                     tooltip:AddLine(L.RAIDING_DATA_HEADER, 1, 0.85, 0)
                 end
-                -- Forever's summary expands into each raid's bosses while the modifier is held.
-                local isForeverExpanded = IS_FOREVER and not isExtendedProfile and (hasMod or hasModSticky) and raidProfile.progress[1] ~= nil -- the bosses are the character's own, not its main's
+                -- Forever's summary expands into each raid's bosses while the modifier is held. Hovering a unit in the world is too
+                -- common for that: there the modifier only adds summary lines.
+                local isModSummaryOnly = Has(state.options, render.Flags.MOD_SUMMARY_ONLY)
+                local isForeverExpanded = IS_FOREVER and not isExtendedProfile and not isModSummaryOnly and (hasMod or hasModSticky) and raidProfile.progress[1] ~= nil -- the bosses are the character's own, not its main's
                 if isExtendedProfile or isForeverExpanded then
                     if showRaidEncounters or isForeverExpanded then
                         local raidProvider = provider:GetProviderByType(ns.PROVIDER_DATA_TYPE.Raid, state.region)
