@@ -3,6 +3,7 @@
 local addonName = ... ---@type string @The name of the addon.
 local ns = select(2, ...) ---@class ns @The addon namespace.
 local L = ns.L
+local IS_FOREVER = ns.coreutil.IS_FOREVER
 
 ---@class SearchModule : Module
 local search = ns:NewModule("Search") ---@type SearchModule
@@ -125,7 +126,11 @@ local function GetRealms(text, maxResults, utf8Position, allowFullMatch)
         local dataProvider = providers[i]
         local data = dataProvider.db
         if data then
-            for realmName, _ in pairs(data) do
+            local realmNames = data ---@type table<string, any>
+            if IS_FOREVER then -- a Forever database is one ruleset's, which stands in for the realm
+                realmNames = dataProvider.ruleset and { [dataProvider.ruleset] = true } or {}
+            end
+            for realmName, _ in pairs(realmNames) do
                 if count >= maxResults then
                     break
                 end
@@ -154,28 +159,29 @@ local function GetNames(text, maxResults, utf8Position, allowFullMatch)
     end
     text = text:lower()
     local realm = searchRealmBox:GetText()
-    if not realm or strlenutf8(realm) < 1 then
+    if not IS_FOREVER and (not realm or strlenutf8(realm) < 1) then
         return
     end
     local count = 0
     local temp = {} ---@type RaiderIOSearchAutoCompleteFunctionResultPolyfill[]
     local unique = {} ---@type table<string, true?>
     for i = 1, #providers do
-        if count >= maxResults then
+        if count >= maxResults and not IS_FOREVER then -- the typed name itself may sit in a later ruleset
             break
         end
         local dataProvider = providers[i]
         local data = dataProvider.db
         if data then
-            local names = data[realm]
-            if names then
+            ---@param names string[]
+            ---@param exhaustive? boolean @Reads past `maxResults` for the typed name itself.
+            local function AddMatchingNames(names, exhaustive)
                 for j = 2, #names do
-                    if count >= maxResults then
+                    if count >= maxResults and not exhaustive then
                         break
                     end
                     local name = names[j] ---@type string
                     local nameLC = name:lower()
-                    if not unique[nameLC] and nameLC:find(text, nil, true) == 1 then
+                    if not unique[nameLC] and nameLC:find(text, nil, true) == 1 and (count < maxResults or nameLC == text) then
                         unique[nameLC] = true
                         count = count + 1
                         temp[count] = {
@@ -185,9 +191,42 @@ local function GetNames(text, maxResults, utf8Position, allowFullMatch)
                     end
                 end
             end
+            if IS_FOREVER then
+                -- names are unique in a region, so a ruleset only narrows the list
+                local ruleset = util:GetForeverRulesetSlugFromText(realm)
+                if not ruleset or dataProvider.ruleset == ruleset then
+                    -- The typed name itself sits in the bucket its surname so far names, perhaps after longer names.
+                    local bucketKey = provider:GetForeverBucketKey(dataProvider, text)
+                    for key, names in pairs(data) do
+                        if strcmputf8i(key, bucketKey) == 0 then
+                            AddMatchingNames(names, true)
+                        end
+                    end
+                    -- Until the surname is long enough to name one bucket, names that complete it sit in the others.
+                    local surname = text:match("^%S+ (.*)$")
+                    if not surname or strlenutf8(surname) < (dataProvider.surnamePrefixLength or 1) then
+                        for key, names in pairs(data) do
+                            if count >= maxResults then
+                                break
+                            end
+                            if strcmputf8i(key, bucketKey) ~= 0 then
+                                AddMatchingNames(names)
+                            end
+                        end
+                    end
+                end
+            else
+                local names = data[realm]
+                if names then
+                    AddMatchingNames(names)
+                end
+            end
         end
     end
     table.sort(temp, SortByName)
+    for i = #temp, maxResults + 1, -1 do
+        temp[i] = nil
+    end
     return temp
 end
 
@@ -264,7 +303,7 @@ local function CreateSearchFrame()
     local t = CreateTooltip()
 
     regionBox.placeholder:SetText(L.SEARCH_REGION_LABEL)
-    realmBox.placeholder:SetText(L.SEARCH_REALM_LABEL)
+    realmBox.placeholder:SetText(IS_FOREVER and L.SEARCH_RULESET_LABEL or L.SEARCH_REALM_LABEL)
     nameBox.placeholder:SetText(L.SEARCH_NAME_LABEL)
 
     regionBox.autoCompleteFunction = GetRegions
@@ -289,7 +328,7 @@ local function CreateSearchFrame()
         end
         Frame.header = Frame:CreateFontString(nil, nil, "ChatFontNormal")
         Frame.header:SetPoint("TOPLEFT", 16, -12)
-        Frame.header:SetText(L.ENTER_REALM_AND_CHARACTER)
+        Frame.header:SetText(IS_FOREVER and L.ENTER_RULESET_AND_CHARACTER or L.ENTER_REALM_AND_CHARACTER)
         Frame:SetMovable(true)
         Frame:RegisterForDrag("LeftButton")
         Frame:SetClampedToScreen(true)
@@ -437,7 +476,8 @@ function search:ShowProfile(region, realm, name)
     if not self:IsEnabled() then
         return
     end
-    if not region or not realm or not name or strlenutf8(realm) < 1 or strlenutf8(name) < 1 then
+    -- a Forever name is unique in its region, so the ruleset may be left out
+    if not region or not realm or not name or (not IS_FOREVER and strlenutf8(realm) < 1) or strlenutf8(name) < 1 then
         searchTooltip.hasProfile = false
         searchTooltip:Hide()
         profile:HideProfile()
@@ -446,6 +486,11 @@ function search:ShowProfile(region, realm, name)
     searchTooltip:SetParent(searchFrame)
     searchTooltip:SetOwner(searchFrame, "ANCHOR_BOTTOM", 0, -8)
     local playerProfile = provider:GetProfile(name, realm, region)
+    if IS_FOREVER and playerProfile and playerProfile.realm ~= util:GetForeverRulesetSlugFromText(realm) then
+        -- found by name on another ruleset than the box said
+        realm = playerProfile.realm
+        searchRealmBox:SetText(realm)
+    end
     local shown
     if playerProfile then
         shown = render:ShowProfile(searchTooltip, name, realm, bit.bor(render.Preset.UnitNoPadding(), render.Flags.MOD_STICKY), region)
@@ -473,6 +518,13 @@ function search:Search(query)
     local pattern = config:Get("debugMode") and "^(%S+)%s*(%S*)%s*(%S*)$" or "^(%S+)%s*(%S*)$"
     local arg1, arg2, arg3 = query:match(pattern)
     arg1, arg2, arg3 = (arg1 or ""):trim(), (arg2 or ""):trim(), (arg3 or ""):trim()
+    if IS_FOREVER then
+        -- A Forever name holds a space, so the last word is the ruleset only when it names one.
+        local text = query:trim()
+        local name, lastWord = text:match("^(.-)%s+(%S+)$")
+        local ruleset = util:GetForeverRulesetSlugFromText(lastWord)
+        arg1, arg2, arg3 = ruleset and name or text, ruleset or util:GetForeverRulesetSlug() or "", ""
+    end
     arg2 = arg2 ~= "" and arg2 or GetNormalizedRealmName()
     arg3 = arg3 ~= "" and arg3 or ns.PLAYER_REGION
     local arg3q = GetRegions(arg3, 1, 0, true)
@@ -480,7 +532,8 @@ function search:Search(query)
         arg3 = arg3q[1].name
     end
     searchRegionBox:SetText(arg3)
-    local arg2q = GetRealms(arg2, 1, 0, true)
+    -- A Forever ruleset is already exact, and `pvp` would otherwise complete to `pvp-rp`.
+    local arg2q = not IS_FOREVER and GetRealms(arg2, 1, 0, true)
     if arg2q and arg2q[1] and arg2q[1].name then
         arg2 = arg2q[1].name
     end
@@ -499,6 +552,10 @@ end
 function search:SearchAndShowProfile(region, realm, name)
     if not self:IsEnabled() then
         return
+    end
+    if IS_FOREVER then
+        -- Callers pass a unit's internal realm; the box shows the ruleset it is searched under.
+        realm = util:GetForeverRulesetSlug(realm) or realm
     end
     searchRegionBox:SetText(region)
     searchRealmBox:SetText(realm)
