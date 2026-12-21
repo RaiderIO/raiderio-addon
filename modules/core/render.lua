@@ -330,10 +330,10 @@ local function AppendRecentRunsWithCharacter(tooltip, profile, state)
     if not data then
         return
     end
-    local FIELD_INDEX_DATE = 1
+    -- local FIELD_INDEX_DATE = 1
     local FIELD_INDEX_NUM_RUNS = 2
     local FIELD_INDEX_FIRST_MAP = 3
-    local NUM_FIELDS = 4
+    -- local NUM_FIELDS = 4
     local MAP_FIELD_INSTANCE_MAP_ID = 1
     local MAP_FIELD_KEY_LEVEL = 2
     local MAP_FIELD_IS_SUCCESS = 3
@@ -352,19 +352,9 @@ local function AppendRecentRunsWithCharacter(tooltip, profile, state)
         local dungeon = util:GetDungeonByInstanceMapID(instanceMapID)
         if dungeon then
             local keyLevel = data[baseIndex + MAP_FIELD_KEY_LEVEL] ---@type number
-            local isSuccess = data[baseIndex + MAP_FIELD_IS_SUCCESS] ~= 0 and true or false ---@type boolean
+            local isSuccess = data[baseIndex + MAP_FIELD_IS_SUCCESS] ~= 0
             local clearTimeMS = data[baseIndex + MAP_FIELD_CLEAR_TIME_MS] ---@type number
-            local goldTimeLimit, silverTimeLimit, bronzeTimeLimit = util:GetKeystoneTimeLimits(dungeon)
-            goldTimeLimit, silverTimeLimit, bronzeTimeLimit = util:ApplyKeystoneTimeLimitsForLevel(goldTimeLimit, silverTimeLimit, bronzeTimeLimit, keyLevel)
-            local runSeconds = clearTimeMS / 1000
-            local runNumUpgrades = 0
-            if runSeconds <= goldTimeLimit then
-                runNumUpgrades = 3
-            elseif runSeconds <= silverTimeLimit then
-                runNumUpgrades = 2
-            elseif runSeconds <= bronzeTimeLimit then
-                runNumUpgrades = 1
-            end
+            local runNumUpgrades = util:GetNumChestsForTime(dungeon, keyLevel, clearTimeMS, isSuccess)
             runsText[#runsText + 1] = format("%s%s %s", util:GetNumChests(runNumUpgrades), keyLevel, dungeon.shortName)
         end
     end
