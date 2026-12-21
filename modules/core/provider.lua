@@ -1458,31 +1458,23 @@ function provider:OverrideProfile(name, realm, overallScore, keystoneRuns)
                 end
                 dungeon = nil
             end
-            if dungeonIndex then
+            if dungeonIndex and dungeon then
                 local runBestRunLevel = run.bestRunLevel
                 local runBestRunDurationMS = run.bestRunDurationMS
                 local runFinishedSuccess = run.finishedSuccess
                 -- local runMapScore = run.mapScore
-                if dungeonIndex and dungeons[dungeonIndex] <= runBestRunLevel then
+                if dungeons[dungeonIndex] <= runBestRunLevel then
                     mythicKeystoneProfile.hasOverrideDungeonRuns = true
                     local _, _, dungeonTimeLimit = C_ChallengeMode.GetMapUIInfo(run.challengeModeID)
-                    local goldTimeLimit, silverTimeLimit, bronzeTimeLimit = -1, -1, dungeonTimeLimit
-                    if dungeon and dungeon.timers then
-                        goldTimeLimit, silverTimeLimit, bronzeTimeLimit = dungeon.timers[1], dungeon.timers[2], dungeonTimeLimit or dungeon.timers[3] -- TODO: always prefer the game data time limit for bronze or the addons time limit?
-                    end
-                    goldTimeLimit, silverTimeLimit, bronzeTimeLimit = util:ApplyKeystoneTimeLimitsForLevel(goldTimeLimit, silverTimeLimit, bronzeTimeLimit, runBestRunLevel)
                     local runSeconds = runBestRunDurationMS / 1000
-                    local runNumUpgrades = 0
-                    if runFinishedSuccess then
-                        runNumUpgrades = 1
-                        if runSeconds <= goldTimeLimit then
-                            runNumUpgrades = 3
-                        elseif runSeconds <= silverTimeLimit then
-                            runNumUpgrades = 2
-                        end
-                    end
+                    local runNumUpgrades = util:GetNumChestsForTime(dungeon, runBestRunLevel, runBestRunDurationMS, runFinishedSuccess)
                     local runTimerAsFraction = runSeconds / (dungeonTimeLimit and dungeonTimeLimit > 0 and dungeonTimeLimit or 1) -- convert game timer to a fraction (1 or below is timed, above is depleted)
                     local fractionalTime = runFinishedSuccess and (mythicKeystoneProfile.isEnhanced and runTimerAsFraction or (3 - runNumUpgrades)) or 3 -- the data here depends if we are using client enhanced data or not
+                    -- if the level is the same, always pick the better data available between blizzard API and our database entries
+                    if dungeons[dungeonIndex] == runBestRunLevel then
+                        runNumUpgrades = max(runNumUpgrades, dungeonUpgrades[dungeonIndex])
+                        fractionalTime = min(fractionalTime, dungeonTimes[dungeonIndex])
+                    end
                     dungeonsRequireUpdate = true
                     dungeons[dungeonIndex] = runBestRunLevel
                     dungeonUpgrades[dungeonIndex] = runNumUpgrades

@@ -275,7 +275,7 @@ function profile:OnLoad()
     callback:RegisterEvent(OnModifierStateChanged, "MODIFIER_STATE_CHANGED")
 end
 
----@return boolean, boolean? @arg1 is true if the toggle was successfull, otherwise false if we can't toggle right now. arg2 is set to true if the frame is now draggable, otherwise false for locked.
+---@return boolean, boolean? @arg1 is true if the toggle was successful, otherwise false if we can't toggle right now. arg2 is set to true if the frame is now draggable, otherwise false for locked.
 function profile:ToggleDrag()
     if not profile:IsEnabled() then
         return false

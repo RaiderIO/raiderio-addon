@@ -111,7 +111,7 @@ local frame
 local GuildWeeklyRunMixin = {} ---@diagnostic expect-line: missing-fields
 
 ---@param runInfo GuildMythicKeystoneRun
----@return boolean? @true if successfull, otherwise false if we can't display this run
+---@return boolean? @true if successful, otherwise false if we can't display this run
 function GuildWeeklyRunMixin:SetUp(runInfo)
     self.runInfo = runInfo
     if not runInfo then
