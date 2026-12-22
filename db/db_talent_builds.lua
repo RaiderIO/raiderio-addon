@@ -4,7 +4,7 @@
 --
 local _, ns = ...
 ns.talentBuilds = {
-	["date"] = "2026-12-21T07:21:21Z",
+	["date"] = "2026-12-22T08:11:59Z",
 	["routes"] = {
 		["season"] = "season-mn-2",
 		["specPageSlugs"] = {
