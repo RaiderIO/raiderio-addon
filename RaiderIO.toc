@@ -129,24 +129,24 @@ modules/core/public.lua
 
 modules/misc/character-observations.lua
 modules/beacon/beacon.lua
-db/db_client_journey_catalog.lua
-db/db_client_journey_receipts.lua
-modules/journeys/journeys-memory-policy.lua
-modules/journeys/journeys-evidence.lua
-modules/journeys/journeys-erasure.lua
-modules/journeys/journeys-group-loot.lua
-modules/journeys/journeys-boss-attempts.lua
-modules/journeys/journeys-kills.lua
-modules/journeys/journeys-progress.lua
-modules/journeys/journeys.lua
-modules/journeys/journeys-doll.lua
-modules/journeys/journeys-close-call-episodes.lua
-modules/journeys/journeys-encounter-episodes.lua
-modules/journeys/journeys-roster-episodes.lua
-modules/journeys/journeys-roster-reader.lua
-modules/journeys/journeys-clutch.lua
-modules/journeys/journeys-memory-observation.lua
-modules/journeys/journeys-encounter-adapter.lua
-modules/journeys/journeys-roaming-threat.lua
-modules/journeys/journeys-evidence-probe.lua
+db/db_client_journey_catalog.lua [AllowLoadGameType camelot][ExcludeLoadGameType standard, classic]
+db/db_client_journey_receipts.lua [AllowLoadGameType camelot][ExcludeLoadGameType standard, classic]
+modules/journeys/journeys-memory-policy.lua [AllowLoadGameType camelot][ExcludeLoadGameType standard, classic]
+modules/journeys/journeys-evidence.lua [AllowLoadGameType camelot][ExcludeLoadGameType standard, classic]
+modules/journeys/journeys-erasure.lua [AllowLoadGameType camelot][ExcludeLoadGameType standard, classic]
+modules/journeys/journeys-group-loot.lua [AllowLoadGameType camelot][ExcludeLoadGameType standard, classic]
+modules/journeys/journeys-boss-attempts.lua [AllowLoadGameType camelot][ExcludeLoadGameType standard, classic]
+modules/journeys/journeys-kills.lua [AllowLoadGameType camelot][ExcludeLoadGameType standard, classic]
+modules/journeys/journeys-progress.lua [AllowLoadGameType camelot][ExcludeLoadGameType standard, classic]
+modules/journeys/journeys.lua [AllowLoadGameType camelot][ExcludeLoadGameType standard, classic]
+modules/journeys/journeys-doll.lua [AllowLoadGameType camelot][ExcludeLoadGameType standard, classic]
+modules/journeys/journeys-close-call-episodes.lua [AllowLoadGameType camelot][ExcludeLoadGameType standard, classic]
+modules/journeys/journeys-encounter-episodes.lua [AllowLoadGameType camelot][ExcludeLoadGameType standard, classic]
+modules/journeys/journeys-roster-episodes.lua [AllowLoadGameType camelot][ExcludeLoadGameType standard, classic]
+modules/journeys/journeys-roster-reader.lua [AllowLoadGameType camelot][ExcludeLoadGameType standard, classic]
+modules/journeys/journeys-clutch.lua [AllowLoadGameType camelot][ExcludeLoadGameType standard, classic]
+modules/journeys/journeys-memory-observation.lua [AllowLoadGameType camelot][ExcludeLoadGameType standard, classic]
+modules/journeys/journeys-encounter-adapter.lua [AllowLoadGameType camelot][ExcludeLoadGameType standard, classic]
+modules/journeys/journeys-roaming-threat.lua [AllowLoadGameType camelot][ExcludeLoadGameType standard, classic]
+modules/journeys/journeys-evidence-probe.lua [AllowLoadGameType camelot][ExcludeLoadGameType standard, classic]
 modules/misc/gamedata.lua
