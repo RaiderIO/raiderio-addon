@@ -1110,6 +1110,29 @@ function util:ApplyKeystoneTimeLimitsForLevel(goldTimeLimit, silverTimeLimit, br
     return goldTimeLimit, silverTimeLimit, bronzeTimeLimit
 end
 
+---@param dungeon Dungeon
+---@param level number Keystone level.
+---@param timerMS number Run duration in milliseconds.
+---@param isSuccess boolean If the run is considered successful (not depleted).
+---@return number chests `0` for depleted runs, otherwise `1` to `3` when successful.
+function util:GetNumChestsForTime(dungeon, level, timerMS, isSuccess)
+    if not isSuccess then
+        return 0
+    end
+    if not dungeon.timers then
+        return 1
+    end
+    local seconds = floor(timerMS / 1000)
+    local goldTimeLimit, silverTimeLimit, bronzeTimeLimit = util:GetKeystoneTimeLimits(dungeon)
+    goldTimeLimit, silverTimeLimit = util:ApplyKeystoneTimeLimitsForLevel(goldTimeLimit, silverTimeLimit, bronzeTimeLimit, level)
+    if seconds <= goldTimeLimit then
+        return 3
+    elseif seconds <= silverTimeLimit then
+        return 2
+    end
+    return 1
+end
+
 -- `UnitTokenFromGUID` resolves interaction tokens such as `target` and `mouseover`, but returns nil for a party or raid member's guid while a unit tooltip is being built, so unit frames showing group members supply no token there.
 -- This routine will attempt to resolve the player, party and raid members by checking against their UnitGUID. If a match is found, we use that as the unit token for the return value.
 ---@secret-args none guid
