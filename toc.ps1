@@ -15,6 +15,8 @@ $interfaceDbClassic = "16001, 20506, 30405, 40402, 50504, 120107"
 $onlyClassicEra = "[AllowLoadGameType vanilla]"
 $notClassicEra = "[ExcludeLoadGameType vanilla]"
 $onlyClassic = "[ExcludeLoadGameType mainline, vanilla]"
+# Classic data stays off Forever: its client package leaves those files out.
+$onlyClassicData = "[ExcludeLoadGameType mainline, vanilla, camelot]"
 $onlyForever = "[AllowLoadGameType camelot][ExcludeLoadGameType standard, classic]"
 $onlyForeverAndRetail = "[AllowLoadGameType camelot, standard][ExcludeLoadGameType classic]"
 $onlyRetail = "[AllowLoadGameType standard]"
@@ -102,7 +104,7 @@ $dbGroups = @(
 		"db_era_score_tiers"
 		"db_era_titles"
 	) }
-	@{ Directive = $onlyClassic; Files = @(
+	@{ Directive = $onlyClassicData; Files = @(
 		"db_classic_client_characters"
 		"db_classic_client_guilds"
 		"db_classic_client_replays"
@@ -362,7 +364,7 @@ foreach ($regionKey in $regions.Keys)
 		$entries = @()
 		if ($type.Classic)
 		{
-			$entries += @{ Prefix = "db_classic"; Directive = $onlyClassic; Segment = $regionText }
+			$entries += @{ Prefix = "db_classic"; Directive = $onlyClassicData; Segment = $regionText }
 		}
 		$entries += @{ Prefix = "db"; Directive = $onlyRetail; Segment = $regionText }
 		if ($type.Forever)
