@@ -199,7 +199,7 @@ end
 
 function tooltip:CanLoad()
     if IS_FOREVER then
-        return LFGBrowseSearchEntryTooltip and LFGBrowseSearchEntryTooltip_UpdateAndShow and config:IsEnabled()
+        return LFGBrowseSearchEntryTooltip and config:IsEnabled()
     end
     return profile:IsEnabled() and LFGListFrame and LFGListFrame.SearchPanel and LFGListFrame.ApplicationViewer
 end
