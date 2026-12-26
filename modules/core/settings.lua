@@ -4,6 +4,7 @@ local addonName = ... ---@type string @The name of the addon.
 local ns = select(2, ...) ---@class ns @The addon namespace.
 local L = ns.L
 local IS_RETAIL = ns.coreutil.IS_RETAIL
+local IS_FOREVER = ns.coreutil.IS_FOREVER
 local DropDownUtil = ns.coreutil.DropDownUtil
 
 ---@class SettingsModule : Module
@@ -1220,6 +1221,9 @@ local function CreateOptions()
 
         configOptions:CreatePadding()
         configOptions:CreateHeadline(L.MISC_SETTINGS)
+        if IS_FOREVER then
+            configOptions:CreateOptionToggle(L.LOAD_OTHER_RULESETS, L.LOAD_OTHER_RULESETS_DESC, "loadOtherForeverRulesets", { needReload = true })
+        end
         configOptions:CreateOptionToggle(L.ENABLE_LFG_EXPORT_BUTTON, L.ENABLE_LFG_EXPORT_BUTTON_DESC, "enableLFGExportButton")
 
         configOptions:CreatePadding()
