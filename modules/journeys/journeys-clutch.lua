@@ -1,26 +1,53 @@
+-- dependencies: validate
+
 local ns = select(2, ...) ---@class ns @The addon namespace.
+
+---@class JourneyClutchEncounter @The encounter being watched, as it was when it started.
+---@field public encounterId number
+---@field public difficultyId number
+---@field public instanceMapId number
+---@field public groupSize number
+---@field public groupKind "party"|"raid"
+---@field public members table<string, true> @By player GUID.
+---@field public criteria JourneyMemoryPolicySection @The `clutchVictory` section of the memory policy. Its limits are checked when they are read.
+
+---@class JourneyClutchEvidence @A kill that the original group finished with few enough members alive.
+---@field public groupKind "party"|"raid"
+---@field public memberCount number
+---@field public aliveCount number
+---@field public instanceMapId number
+---@field public difficultyId number
+---@field public endedAtServerSeconds number
 
 -- A clutch is a property of the original group at the confirmed kill. Unknown
 -- roster members or a changed cohort cannot establish the finish condition.
+---@class JourneyClutch
 local owner = {}
 ns.JourneyClutch = owner
-local active
+local active ---@type JourneyClutchEncounter?
 
-local function Known(value)
-    return type(issecretvalue) ~= "function" or not issecretvalue(value)
-end
+local Known = ns.validate.IsKnown
 
+---@return JourneyRosterReaderSnapshot? snapshot @Nil when the roster reader could not read the group.
 local function Snapshot()
-    local reader = ns.JourneyRosterReader
-    if not reader or type(reader.Read) ~= "function" then return nil end
-    local ok, value = pcall(reader.Read)
-    return ok and type(value) == "table" and value or nil
+    local value = ns.JourneyRosterReader.Read()
+    return type(value) == "table" and value or nil
 end
 
+--- Forgets the encounter being watched.
 function owner.Reset()
     active = nil
 end
 
+--- Takes `ENCOUNTER_START` and `ENCOUNTER_END` with their event arguments, which may be secret.
+---@param event string
+---@param encounterId? number
+---@param difficultyId? number
+---@param instanceMapId? number @From `GetInstanceInfo`.
+---@param groupSize? number
+---@param success? number @`1` for a kill. Only `ENCOUNTER_END` has it.
+---@param criteria? JourneyMemoryPolicySection @The `clutchVictory` section. Only read at the start.
+---@return JourneyClutchEvidence? evidence @Only for a kill that met the criteria with the starting group intact.
 function owner.Observe(event, encounterId, difficultyId, instanceMapId, groupSize, success, criteria)
     local snapshot = Snapshot()
     if event == "ENCOUNTER_START" then

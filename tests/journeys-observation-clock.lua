@@ -1,6 +1,27 @@
 -- Run with Lua 5.1 and 5.4 from the addon root. Exercise real cumulative checkpoints and serialization.
+-- The game offers these as globals.
+floor, ceil, abs, min, max, random = math.floor, math.ceil, math.abs, math.min, math.max, math.random
+format = string.format
+-- The journal creates its frame while loading; this test calls the journal directly and fires no events.
+CreateFrame = function()
+    return {
+        RegisterEvent = function() end,
+        RegisterUnitEvent = function() end,
+        UnregisterAllEvents = function() end,
+        SetScript = function() end,
+    }
+end
+hooksecurefunc = function() end
+C_EventUtils = { IsEventValid = function() return true end }
+
 local ns = {}
-assert(loadfile("journeys.lua"))("RaiderIO", ns)
+-- The shared helpers always load before the journeys files.
+ns.coreutil = ns.coreutil or { issecretvalue = function(value) return type(issecretvalue) == "function" and issecretvalue(value) or false end,
+    GetGlobal = function(_, name) return _G[name] end,
+    FrameRegisterEvent = function(frame, event) return frame:RegisterEvent(event) ~= false end,
+    FrameRegisterUnitEvent = function(frame, event, ...) return frame:RegisterUnitEvent(event, ...) ~= false end }
+assert(loadfile("modules/core/validate.lua"))("RaiderIO", ns)
+assert(loadfile("modules/journeys/journeys.lua"))("RaiderIO", ns)
 local journal = ns.JourneyJournal
 local guid, scope = "Player-123-00ABCDEF", "12345678-1234-1234-1234-123456789abc"
 local epoch = 1794273140

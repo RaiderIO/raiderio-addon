@@ -1,5 +1,6 @@
 -- dependencies: none
 
+local addonName = ... ---@type string
 local ns = select(2, ...) ---@class ns @The addon namespace.
 
 ---@class CoreUtilNS
@@ -11,9 +12,82 @@ coreutil.IS_CLASSIC_ERA = WOW_PROJECT_ID == WOW_PROJECT_CLASSIC
 coreutil.IS_FOREVER = WOW_PROJECT_ID == WOW_PROJECT_CAMELOT
 coreutil.IS_CLASSIC = not coreutil.IS_RETAIL and not coreutil.IS_CLASSIC_ERA
 
+---@secret-guard value is-secret
+---@param value any
+---@return boolean
+function coreutil.issecretvalue(value)
+    return issecretvalue(value)
+end
+
+local issecretvalue = coreutil.issecretvalue
+
+---@secret-guard tbl accessible
+---@generic T: table
+---@param tbl T
+---@param ... keyof T
+function coreutil.canaccesstablekey(tbl, ...)
+    if issecretvalue(tbl) then
+        return false
+    end
+    for _, key in ipairs({...}) do
+        local value = tbl[key]
+        if issecretvalue(value) then
+            return false
+        end
+    end
+    return true
+end
+
+---@param path string @A global which may contain dots in the path.
+---@return any value @Returns `nil` if the global or parts of the path was not found.
+local function ResolveGlobal(path)
+    local value = _G ---@type any
+    for key in path:gmatch("[^.]+") do
+        if type(value) ~= "table" then
+            return
+        end
+        value = value[key]
+    end
+    return value
+end
+
+---@param required boolean
+---@param expectedType type
+---@param ... string
+---@return any value
+local function FindGlobal(required, expectedType, ...)
+    for index = 1, select("#", ...) do
+        local value = ResolveGlobal((select(index, ...)))
+        if type(value) == expectedType then
+            return value
+        end
+    end
+    if required then
+        geterrorhandler()(format("%s expected a global of type %s, but found none of: %s", addonName, expectedType, strjoin(", ", ...)))
+    end
+end
+
+---@generic T
+---@param expectedType `T` @This becomes the return type, and is used to ensure the value is of this type.
+---@param ... string @Names or dotted paths, in order of preference. The first of the expected type is returned.
+---@return T value
+function coreutil.GetGlobal(expectedType, ...)
+    return FindGlobal(true, expectedType, ...)
+end
+
+---@generic T
+---@param required boolean @If `true` will write to the error handler so it doesn't go unnoticed.
+---@param expectedType `T` @This becomes the return type, and is used to ensure the value is of this type.
+---@param ... string @Names or dotted paths, in order of preference. The first of the expected type is returned.
+---@return T? value
+function coreutil.GetGlobalIf(required, expectedType, ...)
+    return FindGlobal(required, expectedType, ...)
+end
+
 local ScrollBoxUtil do
 
     ScrollBoxUtil = {}
+    coreutil.ScrollBoxUtil = ScrollBoxUtil
 
     ---@class CallbackRegistryHandle
     ---@field public Unregister fun()|fun(self: CallbackRegistryHandle)
@@ -100,6 +174,7 @@ local HookUtil do
     ---|ScriptStatusBar
 
     HookUtil = {}
+    coreutil.HookUtil = HookUtil
 
     local hooked = {}
 
@@ -158,7 +233,7 @@ local HookUtil do
     ---
     --- The return value is `nil` if the ScrollFrame doesn't exist. `false` if first row widget doesn't exist. Otherwise `true` to indicate success.
     ---
-    ---@generic T extends Frame
+    ---@generic T : Frame
     ---@param scrollFrame T
     ---@param namePattern string
     ---@param hookMap table<string, fun()>
@@ -335,6 +410,7 @@ local DropDownUtil do
     ---@field public soundKit number
 
     DropDownUtil = {}
+    coreutil.DropDownUtil = DropDownUtil
 
     function DropDownUtil:IsMenuSupported()
         return Menu and MenuUtil and AnchorUtil and true or false
@@ -729,6 +805,7 @@ local StaticPopupUtil do
     end
 
     StaticPopupUtil = {}
+    coreutil.StaticPopupUtil = StaticPopupUtil
 
     ---@param popup InternalStaticPopupDialog
     ---@param ... any
@@ -856,43 +933,39 @@ coreutil.GetItemInfo = GetItemInfo or C_Item.GetItemInfo ---@diagnostic expect-l
 coreutil.GetItemInfoInstant = GetItemInfoInstant or C_Item.GetItemInfoInstant ---@diagnostic expect-line: deprecated
 coreutil.GetItemQualityColor = GetItemQualityColor or C_Item.GetItemQualityColor ---@diagnostic expect-line: deprecated
 coreutil.ReloadUI = ReloadUI or C_UI.Reload
+coreutil.CombatLogGetCurrentEventInfo = coreutil.GetGlobalIf(not coreutil.IS_RETAIL and not coreutil.IS_FOREVER, "function", "C_CombatLog.GetCurrentEventInfo", "CombatLogGetCurrentEventInfo")
+coreutil.GetDuelerInfo = coreutil.GetGlobalIf(not coreutil.IS_FOREVER, "function", "C_DuelInfo.GetDuelerInfo", "GetDuelerInfo") ---@type (fun(): string?, number?)? @The opponent's GUID and level.
 
-local issecretvalue
-local canaccesstablekey
-do
+local GameRulesUtil = coreutil.GetGlobal("table", "GameRulesUtil") ---@type { GetEffectiveMaxLevelForPlayer: fun(): number }
 
-    local _issecretvalue = _G.issecretvalue
-
-    ---@secret-guard value is-secret
-    ---@param value any
-    ---@return boolean
-    function issecretvalue(value)
-        return _issecretvalue and _issecretvalue(value) and true or false
-    end
-
-    ---@secret-guard tbl accessible
-    ---@generic T: table
-    ---@param tbl T
-    ---@param ... keyof T
-    function canaccesstablekey(tbl, ...)
-        if issecretvalue(tbl) then
-            return false
-        end
-        for _, key in ipairs({...}) do
-            local value = tbl[key]
-            if issecretvalue(value) then
-                return false
-            end
-        end
-        return true
-    end
-
+---@return boolean
+function coreutil.IsPlayerAtEffectiveMaxLevel()
+    return UnitLevel("player") >= GameRulesUtil.GetEffectiveMaxLevelForPlayer()
 end
 
-coreutil.ScrollBoxUtil = ScrollBoxUtil
-coreutil.HookUtil = HookUtil
-coreutil.DropDownUtil = DropDownUtil
-coreutil.StaticPopupUtil = StaticPopupUtil
+---@param frame Frame
+---@param event WowEvent
+---@return boolean registered
+function coreutil.FrameRegisterEvent(frame, event)
+    return C_EventUtils.IsEventValid(event) and frame:RegisterEvent(event) ~= false
+end
 
-coreutil.issecretvalue = issecretvalue
-coreutil.canaccesstablekey = canaccesstablekey
+---@param frame Frame
+---@param event WowEvent
+---@param ... UnitToken
+---@return boolean registered
+function coreutil.FrameRegisterUnitEvent(frame, event, ...)
+    return C_EventUtils.IsEventValid(event) and frame:RegisterUnitEvent(event, ...) ~= false
+end
+
+---@param frame Frame
+---@param event WowEvent
+function coreutil.FrameUnregisterEvent(frame, event)
+    if C_EventUtils.IsEventValid(event) then
+        frame:UnregisterEvent(event)
+    end
+end
+
+function coreutil.RegionalUniqueNamesEnabled()
+    return RegionalUniqueNamesEnabled and RegionalUniqueNamesEnabled() and true or false
+end

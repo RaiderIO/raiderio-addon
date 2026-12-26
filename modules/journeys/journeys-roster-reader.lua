@@ -1,13 +1,33 @@
+-- dependencies: validate
+
 local ns = select(2, ...) ---@class ns @The addon namespace.
 
+---@class JourneyRosterReaderMember @One group member as the game reported it.
+---@field public guid string
+---@field public alive boolean
+---@field public present true
+---@field public connected true
+
+---@class JourneyRosterReaderSnapshot : JourneyEncounterEpisodesClock @One complete read of the group, with the clocks read right after it.
+---@field public groupKind "party"|"raid"
+---@field public expectedMembers number @What the game counted, which is also the length of `members`.
+---@field public members JourneyRosterReaderMember[] @In unit token order.
+
 -- Native reads only. The roster episode owner validates identity, policy and continuity.
+---@class JourneyRosterReader
 local owner = {}
 ns.JourneyRosterReader = owner
 local MAX_INTEGER = 9007199254740991
 local MIN_GROUP_MEMBERS, MAX_PARTY_MEMBERS, MAX_RAID_MEMBERS = 2, 5, 40
-local function Known(value)
-    return type(issecretvalue) ~= "function" or not issecretvalue(value)
-end
+
+local Known = ns.validate.IsKnown
+local GetNumber = ns.validate.GetNumber
+
+--- Calls a game API that may be missing or may fail.
+---@generic T
+---@param fn? fun(...: any): T?
+---@param ... any
+---@return T? value @Nil when the API is missing, failed, or answered a secret value.
 local function Read(fn, ...)
     if type(fn) ~= "function" then
         return nil
@@ -17,24 +37,27 @@ local function Read(fn, ...)
         return value
     end
 end
+
+---@guard value is number
+---@param value any
+---@return boolean @`true` for a readable number from 0 to `MAX_INTEGER`.
 local function Number(value)
-    return Known(value) and type(value) == "number" and value == value and value >= 0 and value <= MAX_INTEGER
+    return GetNumber(value, 0, MAX_INTEGER) ~= nil
 end
+
+---@guard value is number
+---@param value any
+---@param minimum number
+---@param maximum number
+---@return boolean @`true` for a readable whole number in the range.
 local function Integer(value, minimum, maximum)
-    return Number(value) and value == math.floor(value) and value >= minimum and value <= maximum
+    return Number(value) and value == floor(value) and value >= minimum and value <= maximum
 end
-function owner.Supported()
-    return type(IsInRaid) == "function" and type(GetNumGroupMembers) == "function"
-        and type(GetNumSubgroupMembers) == "function" and type(UnitExists) == "function"
-        and type(UnitIsPlayer) == "function" and type(UnitGUID) == "function"
-        and type(UnitIsVisible) == "function" and type(UnitIsConnected) == "function"
-        and type(UnitIsDeadOrGhost) == "function" and type(GetTimePreciseSec) == "function"
-        and type(GetServerTime) == "function"
-end
+
+--- Reads the group once. The count and every GUID are read again at the end, so a roster that changed
+--- during the read is refused.
+---@return JourneyRosterReaderSnapshot? snapshot @Nil when anything was missing, secret or inconsistent.
 function owner.Read()
-    if not owner.Supported() then
-        return nil
-    end
     local raid, count = Read(IsInRaid), Read(GetNumGroupMembers)
     if type(raid) ~= "boolean" or not Integer(count, MIN_GROUP_MEMBERS, raid and MAX_RAID_MEMBERS or MAX_PARTY_MEMBERS) then
         return nil
@@ -43,7 +66,7 @@ function owner.Read()
     if not raid and (not Integer(subgroup, 1, MAX_PARTY_MEMBERS - 1) or subgroup + 1 ~= count) then
         return nil
     end
-    local members, tokens, seen = {}, {}, {}
+    local members, tokens, seen = {}, {}, {} ---@type JourneyRosterReaderMember[], string[], table<string, true>
     for index = 1, count do
         local token = raid and ("raid" .. index) or (index == 1 and "player" or "party" .. (index - 1))
         local guid, dead = Read(UnitGUID, token), Read(UnitIsDeadOrGhost, token)
