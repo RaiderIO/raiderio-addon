@@ -2,7 +2,7 @@
 -- Copyright (c) 2026 by RaiderIO, Inc.
 -- All rights reserved.
 --
-local provider={name=...,data=3,region="kr",date="2026-12-27T07:06:08Z",numCharacters=16979,db={}}
+local provider={name=...,data=3,region="kr",date="2026-12-28T07:02:23Z",numCharacters=16743,db={}}
 local F
 
 F = function() provider.db["아즈샤라"]={0,"아기딜러","아기배추","아기베어"} end F()
