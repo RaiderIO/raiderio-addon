@@ -2213,6 +2213,7 @@ do
             end,
             IsInspectBusy = function()
                 return inspectedOpponent ~= nil or inspectionOwner ~= nil
+                    or (InspectFrame ~= nil and InspectFrame:IsShown())
             end,
             ReadTalents = function(token)
                 if token == "player" then
