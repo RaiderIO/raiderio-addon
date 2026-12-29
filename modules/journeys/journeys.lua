@@ -658,7 +658,8 @@ function journal.ValidHeartbeat(heartbeat, guid)
         or heartbeat.gapBefore ~= nil and type(heartbeat.gapBefore) ~= "boolean"
         or heartbeat.instanceId ~= nil and (not Number(heartbeat.instanceId) or heartbeat.instanceId < 1)
         or (heartbeat.skills ~= nil or heartbeat.reputation ~= nil)
-        and not (ns.JourneyProgress and ns.JourneyProgress.ValidHeartbeat(heartbeat)) then
+        and not (ns.JourneyProgress and ns.JourneyProgress.ValidHeartbeat(heartbeat))
+        or heartbeat.gathers ~= nil and not journal.ValidGathers(heartbeat.gathers) then
         return false
     end
     local location = heartbeat.location
@@ -3086,6 +3087,53 @@ local function Context(expectedLevel)
     return context
 end
 
+--- Whether the desktop has said it can read the gathers on heartbeats.
+---@return boolean
+function journal.GathersEnabled()
+    local config = ns.CLIENT_CONFIG
+    return type(config) == "table" and config.journeyGatherProtocol == 1
+end
+
+-- Heartbeats share the beacon's envelope budget, and a gather samples one at once, so a sample seldom holds two.
+-- Gathers past the cap go in the next sample; the queue itself only fills while no sample can be recorded.
+journal.MAX_GATHERS_PER_SAMPLE, journal.MAX_PENDING_GATHERS, journal.MAX_GATHER_ID = 8, 64, 2147483647
+
+--- Whether a heartbeat's gathers are a list of { skill line, item, node }, each a positive integer.
+---@param gathers any
+---@return boolean
+function journal.ValidGathers(gathers)
+    if type(gathers) ~= "table" or #gathers < 1 or #gathers > journal.MAX_GATHERS_PER_SAMPLE then return false end
+    local count = 0
+    for _ in pairs(gathers) do count = count + 1 end
+    if count ~= #gathers then return false end
+    for _, gather in ipairs(gathers) do
+        if type(gather) ~= "table" or #gather ~= 3 then return false end
+        for index = 1, 3 do
+            local value = gather[index]
+            if type(value) ~= "number" or value ~= math.floor(value) or value < 1 or value > journal.MAX_GATHER_ID then
+                return false
+            end
+        end
+    end
+    return true
+end
+
+--- The gathers no sample has carried yet, oldest first, for the next one.
+---@return table[]? gathers
+function journal.HeartbeatGathers()
+    if not journal.GathersEnabled() then
+        current.gathers = nil
+        return
+    end
+    local pending = current.gathers
+    if not pending or #pending == 0 then return end
+    local gathers = {}
+    for index = 1, math.min(#pending, journal.MAX_GATHERS_PER_SAMPLE) do
+        gathers[index] = pending[index]
+    end
+    return gathers
+end
+
 --- Whether the desktop has said it can read the skill and reputation changes on heartbeats.
 ---@return boolean
 function journal.ProgressEnabled()
@@ -3249,6 +3297,7 @@ function journal.Heartbeat(now, context, rest)
     if not Number(instanceId) or instanceId < 1 then instanceId = nil end
     local location = ns.ClientBeacon and Read(ns.ClientBeacon.GetJourneyLocation, ns.ClientBeacon)
     local skills, reputation, progress = journal.HeartbeatProgress(context.occurredAt)
+    local gathers = journal.HeartbeatGathers()
     current.heartbeatSequence = (current.heartbeatSequence or 0) + 1
     sampleContext.rested, sampleContext.resting, sampleContext.restedBonus =
         journal.HeartbeatRested(rest, current.heartbeatSequence)
@@ -3260,13 +3309,15 @@ function journal.Heartbeat(now, context, rest)
         sequence = current.heartbeatSequence, context = sampleContext,
         location = location, groupType = groupType, groupSize = groupSize, instanceId = instanceId,
         gapBefore = current.heartbeatGap == true or current.heartbeatLastAt == nil,
-        skills = skills, reputation = reputation,
+        skills = skills, reputation = reputation, gathers = gathers,
     }
     if journal.RecordHeartbeat(current, heartbeat) then
         current.heartbeatLastAt = now
         current.heartbeatGap = nil
         -- The baseline moves only with a recorded sample, so an unrecorded change goes in the next one.
         if progress then current.progress, current.state.progress = progress, progress end
+        -- A gather leaves the queue only with the recorded sample that carries it.
+        for _ = 1, gathers and #gathers or 0 do table.remove(current.gathers, 1) end
         if sampleContext.rested then
             current.heartbeatRested = {
                 units = sampleContext.rested, level = sampleContext.level, resting = sampleContext.resting,
@@ -4430,16 +4481,47 @@ local function Kill(attacker, victim)
     end
 end
 
+--- The gathering skill line a spell belongs to, and whether its gathers may become facts. A catalog without the
+--- qualified gathering capability yields no facts; the heartbeat count then reads the spell from the fixture.
+---@param spell number
+---@return number? skill, boolean? facts
+function journal.GatherSkill(spell)
+    if not current.semantic then return GatherSpells()[spell], true end
+    local observer = evidence.observer
+    local skill = observer and observer:Profession(spell, "gathering")
+    if skill and observer:Enabled("gatheringProfession") then return skill, true end
+    if journal.GathersEnabled() then return skill or GatherSpells()[spell], false end
+end
+
 ---@param spell number
 local function StartGather(spell, begun)
-    local skill = current.semantic and evidence.observer and evidence.observer:Profession(spell, "gathering") or not current.semantic and GatherSpells()[spell]
-    if skill and (not current.semantic or evidence.observer and evidence.observer:Enabled("gatheringProfession")) then
+    local skill, facts = journal.GatherSkill(spell)
+    if skill then
         local now = Read(GetTime)
         if begun or not evidence.gather or evidence.gather.skill ~= skill
             or not Time(now) or not Time(evidence.gather.at) or now - evidence.gather.at > OPERATION_SECONDS then
-            evidence.gather = { skill = skill, at = now, target = Read(UnitGUID, "target"), items = {} }
+            evidence.gather = { skill = skill, facts = facts, at = now, target = Read(UnitGUID, "target"), items = {} }
         end
     end
+end
+
+--- Counts a gather once, at its first material: the node is the herb, vein or pool's game object, or the skinned
+--- creature. The sample taken with it gives the gather its time and place.
+---@param gather table
+---@param item number
+function journal.CountGather(gather, item)
+    if gather.counted or not journal.GathersEnabled() then return end
+    gather.counted = true
+    local source = gather.source
+    local node = gather.skill == 393 and CreatureID(source)
+        or type(source) == "string" and tonumber(source:match("^GameObject%-%d+%-%d+%-%d+%-%d+%-(%d+)%-"))
+    if not Number(node) or node < 1 or node > journal.MAX_GATHER_ID or item > journal.MAX_GATHER_ID then return end
+    local pending = current.gathers or {}
+    current.gathers = pending
+    if #pending < journal.MAX_PENDING_GATHERS then
+        pending[#pending + 1] = { gather.skill, item, node }
+    end
+    journal.SampleHeartbeat(journal.TRANSITION_HEARTBEAT_INTERVAL)
 end
 
 local function GatherLoot()
@@ -4472,9 +4554,12 @@ end
 local function GatheredItem(id)
     local gather, now = evidence.gather, Read(GetTime)
     if gather and Time(now) and Time(gather.at) and now - gather.at <= OPERATION_SECONDS and gather.items[id] then
-        Emit("item_gathered", id, gather.skill, (Read(C_Item and C_Item.GetItemInfo or GetItemInfo, id)), false,
-            current.semantic and { professionId = gather.skill, itemId = id, materialReceived = true, lootSourceGuid = gather.source } or nil)
+        if gather.facts then
+            Emit("item_gathered", id, gather.skill, (Read(C_Item and C_Item.GetItemInfo or GetItemInfo, id)), false,
+                current.semantic and { professionId = gather.skill, itemId = id, materialReceived = true, lootSourceGuid = gather.source } or nil)
+        end
         gather.items[id] = nil
+        journal.CountGather(gather, id)
     end
 end
 
@@ -5976,8 +6061,7 @@ if frame then
                 end
             end
         elseif event == "UNIT_SPELLCAST_START" and Known(a) and a == "player" and Number(c) then
-            local gathering = current.semantic and evidence.observer and evidence.observer:Profession(c, "gathering") or not current.semantic and GatherSpells()[c]
-            if gathering then
+            if journal.GatherSkill(c) then
                 StartGather(c, true)
             else
                 evidence.gather = nil

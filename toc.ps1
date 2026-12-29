@@ -34,6 +34,7 @@ $capabilities = [ordered]@{
 	"journey-dolls" = 1
 	"journey-progress" = 1
 	"journey-rested" = 1
+	"journey-gathers" = 1
 }
 $capabilitiesText = ($capabilities.Keys | ForEach-Object { "$($_)=$($capabilities[$_])" }) -join ","
 
