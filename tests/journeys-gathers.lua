@@ -107,7 +107,8 @@ local function journal(protocol)
     return session
 end
 
-local function node(entry) return "GameObject-0-4170-0-41-" .. entry .. "-00003C5C5B" end
+--- A node's GUID: `spawn` tells two nodes of one kind apart.
+local function node(entry, spawn) return "GameObject-0-4170-0-41-" .. entry .. "-00003C5C5" .. (spawn or "B") end
 
 local session = journal(1)
 local before, records = session.samples(), session.records()
@@ -117,10 +118,12 @@ assert(session.gathers() == "182:765:1617",
 assert(session.samples() == before + 1, "a gather is sampled at once, so the sample holds its time and place")
 assert(session.records() == records, "a catalog without the gathering capability makes no fact of a gather")
 
--- A vein is mined again and again; each successful cast is a gather.
+-- A vein is mined again and again: it is one node. Another vein of its kind is another.
 session.gather(MINING_SPELL, node(COPPER_VEIN), COPPER_ORE)
 session.gather(MINING_SPELL, node(COPPER_VEIN), COPPER_ORE)
-assert(session.gathers() == "182:765:1617 186:2770:1731 186:2770:1731", "each cast counts: " .. session.gathers())
+assert(session.gathers() == "182:765:1617 186:2770:1731", "a vein struck twice is one node: " .. session.gathers())
+session.gather(MINING_SPELL, node(COPPER_VEIN, "C"), COPPER_ORE)
+assert(session.gathers() == "182:765:1617 186:2770:1731 186:2770:1731", "a second vein counts: " .. session.gathers())
 
 -- A failed cast gathers nothing, even when a loot window opens afterwards.
 before = session.gathers()
@@ -145,9 +148,9 @@ assert(session.gathers():match(" 393:2318:3098$"), "skinning's node is the creat
 
 -- Two gathers inside one second share the next sample, since a sample is taken at most once a second.
 session = journal(1)
-session.gather(HERB_GATHERING, node(SILVERLEAF_NODE), SILVERLEAF)
+session.gather(HERB_GATHERING, node(SILVERLEAF_NODE, "E"), SILVERLEAF)
 session.cast(HERB_GATHERING)
-session.open(node(SILVERLEAF_NODE), SILVERLEAF)
+session.open(node(SILVERLEAF_NODE, "D"), SILVERLEAF)
 session.receive(SILVERLEAF)
 assert(session.gathers() == "182:765:1617", "the second waits for a sample: " .. session.gathers())
 session.advance(61)

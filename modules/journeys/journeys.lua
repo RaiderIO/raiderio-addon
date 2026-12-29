@@ -3097,6 +3097,8 @@ end
 -- Heartbeats share the beacon's envelope budget, and a gather samples one at once, so a sample seldom holds two.
 -- Gathers past the cap go in the next sample; the queue itself only fills while no sample can be recorded.
 journal.MAX_GATHERS_PER_SAMPLE, journal.MAX_PENDING_GATHERS, journal.MAX_GATHER_ID = 8, 64, 2147483647
+--- The loot sources last counted as gathers, newest last, so a vein struck again is the same node.
+journal.MAX_GATHERED_NODES, journal.gatheredNodes = 16, {}
 
 --- Whether a heartbeat's gathers are a list of { skill line, item, node }, each a positive integer.
 ---@param gathers any
@@ -4506,7 +4508,8 @@ local function StartGather(spell, begun)
 end
 
 --- Counts a gather once, at its first material: the node is the herb, vein or pool's game object, or the skinned
---- creature. The sample taken with it gives the gather its time and place.
+--- creature. A loot source counted before is the same node, as a vein struck again is. The sample taken with it
+--- gives the gather its time and place.
 ---@param gather table
 ---@param item number
 function journal.CountGather(gather, item)
@@ -4516,6 +4519,12 @@ function journal.CountGather(gather, item)
     local node = gather.skill == 393 and CreatureID(source)
         or type(source) == "string" and tonumber(source:match("^GameObject%-%d+%-%d+%-%d+%-%d+%-(%d+)%-"))
     if not Number(node) or node < 1 or node > journal.MAX_GATHER_ID or item > journal.MAX_GATHER_ID then return end
+    local nodes = journal.gatheredNodes
+    for index = 1, #nodes do
+        if nodes[index] == source then return end
+    end
+    if #nodes >= journal.MAX_GATHERED_NODES then table.remove(nodes, 1) end
+    nodes[#nodes + 1] = source
     local pending = current.gathers or {}
     current.gathers = pending
     if #pending < journal.MAX_PENDING_GATHERS then
