@@ -4508,8 +4508,9 @@ local function StartGather(spell, begun)
 end
 
 --- Counts a gather once, at its first material: the node is the herb, vein or pool's game object, or the skinned
---- creature. A loot source counted before is the same node, as a vein struck again is. The sample taken with it
---- gives the gather its time and place.
+--- creature. A loot source counted before is the same node, as a vein struck again is: it is not counted again,
+--- but is sampled, since the strike may have raised the skill. The sample gives a gather, and a point gained with
+--- it, its time and place.
 ---@param gather table
 ---@param item number
 function journal.CountGather(gather, item)
@@ -4521,7 +4522,7 @@ function journal.CountGather(gather, item)
     if not Number(node) or node < 1 or node > journal.MAX_GATHER_ID or item > journal.MAX_GATHER_ID then return end
     local nodes = journal.gatheredNodes
     for index = 1, #nodes do
-        if nodes[index] == source then return end
+        if nodes[index] == source then return journal.SampleHeartbeat(journal.TRANSITION_HEARTBEAT_INTERVAL) end
     end
     if #nodes >= journal.MAX_GATHERED_NODES then table.remove(nodes, 1) end
     nodes[#nodes + 1] = source

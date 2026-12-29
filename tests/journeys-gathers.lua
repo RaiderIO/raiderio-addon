@@ -120,8 +120,10 @@ assert(session.records() == records, "a catalog without the gathering capability
 
 -- A vein is mined again and again: it is one node. Another vein of its kind is another.
 session.gather(MINING_SPELL, node(COPPER_VEIN), COPPER_ORE)
+before = session.samples()
 session.gather(MINING_SPELL, node(COPPER_VEIN), COPPER_ORE)
 assert(session.gathers() == "182:765:1617 186:2770:1731", "a vein struck twice is one node: " .. session.gathers())
+assert(session.samples() == before + 1, "the second strike is still sampled: a point it gained is placed at the vein")
 session.gather(MINING_SPELL, node(COPPER_VEIN, "C"), COPPER_ORE)
 assert(session.gathers() == "182:765:1617 186:2770:1731 186:2770:1731", "a second vein counts: " .. session.gathers())
 
