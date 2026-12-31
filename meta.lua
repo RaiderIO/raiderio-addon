@@ -153,6 +153,9 @@ WhoFrame = nil
 ---@type Frame
 WhoListScrollFrame = nil
 
+---@type Frame?
+InspectFrame = nil
+
 --
 -- MARK: Units and the player
 --
