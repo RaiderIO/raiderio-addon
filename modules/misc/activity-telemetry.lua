@@ -1,308 +1,322 @@
+-- dependencies: safety, coreutil, data, module, callback, config, util
+
 local ns = select(2, ...) ---@class ns @The addon namespace.
 
--- Character history and progression sampling are independent of combat-log ownership.
----@param config ConfigModule
----@param callback CallbackModule
-function ns.CreateActivityTelemetry(config, callback)
-    -- The logout save still has to run after this module stops.
-    local unguardedCallback, stopped = callback, false
-    if ns.Safety then callback = ns.Safety.GuardCallback("activity", callback) end
-    local C_Timer = ns.Safety and ns.Safety.Timers("activity") or C_Timer
-    local clientConfig = ns:GetClientConfig()
-    local buildVersion = GetBuildInfo()
-    local ACTIVITY_CHARACTER_CONTEXT_VERSION = 1
-    local MAX_ACTIVITY_CHARACTER_CONTEXT_ENTRIES = 2048
-    local ACTIVITY_CHARACTER_CONTEXT_RETENTION_SECONDS = 7 * 24 * 60 * 60
-    local ACTIVITY_XP_SAMPLE_SECONDS = 60
-    local LAST_EQUIPMENT_SLOT = 19
-    local activityXPTicker
-    local activityXPChanged = false
-    local lastActivityXP, lastActivityXPMax, lastActivityLevel
+---@class ActivityTelemetryModule : Module
+local activity = ns:NewModule("ActivityTelemetry") ---@type ActivityTelemetryModule
+local unguardedCallback = ns:GetModule("Callback") ---@type CallbackModule
+local callback = ns.Safety.GuardCallback("activity", unguardedCallback)
+local config = ns:GetModule("Config") ---@type ConfigModule
+local util = ns:GetModule("Util") ---@type UtilModule
 
-    ---@class ActivityCharacterEntry
-    ---@field guid string
-    ---@field classId number
-    ---@field level number
-    ---@field observedAt number
-    ---@field event "login"|"logout"|"level"|"sample"
-    ---@field progression? { xp: number?, xpMax: number?, uiMapId: number?, levelCap: number, reachedMax: boolean }
-    ---@field equipment? { slot: number, itemId: number }[]
-    local lastActivityEntry ---@type ActivityCharacterEntry?
+local C_Timer = ns.Safety.Timers("activity")
+local GameRulesUtil = ns.coreutil.GetGlobal("table", "GameRulesUtil") ---@type { GetEffectiveMaxLevelForPlayer: fun(): number }
 
-    local function Contains(list, value)
-        if type(list) ~= "table" then
-            return false
-        end
+local CONTEXT_VERSION = 1
+local MAX_CONTEXT_ENTRIES = 2048
+local CONTEXT_RETENTION_SECONDS = 7 * 24 * 60 * 60
+local XP_SAMPLE_SECONDS = 60
+local LAST_EQUIPMENT_SLOT = 19
 
-        for _, entry in ipairs(list) do
-            if entry == value then
-                return true
-            end
-        end
+---@alias ActivityCharacterEvent "login"|"logout"|"level"|"sample"
 
+---@class ActivityCharacterProgression
+---@field public xp? number
+---@field public xpMax? number
+---@field public uiMapId? number
+---@field public levelCap number
+---@field public reachedMax boolean
+
+---@class ActivityCharacterEquipment
+---@field public slot number
+---@field public itemId number
+
+---@class ActivityCharacterEntry
+---@field public guid string
+---@field public classId number
+---@field public level number
+---@field public observedAt number @Seconds. The desktop consumer owns validity intervals.
+---@field public event ActivityCharacterEvent
+---@field public progression? ActivityCharacterProgression
+---@field public equipment? ActivityCharacterEquipment[]
+
+---@class ActivityCharacterContext
+---@field public version number
+---@field public entries ActivityCharacterEntry[]
+
+local clientConfig = ns:GetClientConfig()
+local buildVersion = GetBuildInfo()
+local stopped = false -- set once the safety boundary stops this module
+local xpTicker ---@type FunctionContainer?
+local xpChanged = false
+local lastXP, lastXPMax, lastLevel ---@type number?, number?, number?
+local lastEntry ---@type ActivityCharacterEntry?
+
+---@generic T
+---@param list? T[]
+---@param value T
+---@return boolean
+local function ListContains(list, value)
+    return list ~= nil and util:TableContains(list, value) ~= nil
+end
+
+---@return boolean
+local function IsTrackingEnabled()
+    if not config:Get("allowClientToControlCombatLog")
+        or not clientConfig
+        or not ListContains(clientConfig.activityTelemetryBuilds, buildVersion) then
         return false
     end
+    local outdoorMapIds = clientConfig.activityTelemetryOutdoorMapIds
+    local delveMapIds = clientConfig.activityTelemetryDelveMapIds
+    return (clientConfig.enableWorldActivityTracking == true and outdoorMapIds ~= nil and outdoorMapIds[1] ~= nil)
+        or (clientConfig.enableDelveActivityTracking == true and delveMapIds ~= nil and delveMapIds[1] ~= nil)
+end
 
-    local function IsActivityTrackingEnabled()
-        return config:Get("allowClientToControlCombatLog")
-            and type(clientConfig) == "table"
-            and Contains(clientConfig.activityTelemetryBuilds, buildVersion)
-            and (
-                (
-                    clientConfig.enableWorldActivityTracking == true
-                    and type(clientConfig.activityTelemetryOutdoorMapIds) == "table"
-                    and #clientConfig.activityTelemetryOutdoorMapIds > 0
-                )
-                or (
-                    clientConfig.enableDelveActivityTracking == true
-                    and type(clientConfig.activityTelemetryDelveMapIds) == "table"
-                    and #clientConfig.activityTelemetryDelveMapIds > 0
-                )
-            )
+---@param instanceMapID number
+---@return boolean
+local function IsActivityMap(instanceMapID)
+    if not IsTrackingEnabled() then
+        return false
     end
+    return (clientConfig.enableWorldActivityTracking == true and ListContains(clientConfig.activityTelemetryOutdoorMapIds, instanceMapID))
+        or (clientConfig.enableDelveActivityTracking == true and ListContains(clientConfig.activityTelemetryDelveMapIds, instanceMapID))
+end
 
-    local function IsActivityMap(instanceMapID)
-        return IsActivityTrackingEnabled()
-            and (
-                (clientConfig.enableWorldActivityTracking == true and Contains(clientConfig.activityTelemetryOutdoorMapIds, instanceMapID))
-                or (clientConfig.enableDelveActivityTracking == true and Contains(clientConfig.activityTelemetryDelveMapIds, instanceMapID))
-            )
+---@param level number
+---@return number? xp, number? xpMax
+local function ReadXP(level)
+    -- PLAYER_LEVEL_UP can precede the UnitLevel and XP updates. Never pair old XP with the new level.
+    if UnitLevel("player") ~= level then
+        return
     end
-
-    local function GetActivityLevelCap()
-        if GameRulesUtil and GameRulesUtil.GetEffectiveMaxLevelForPlayer then
-            return GameRulesUtil.GetEffectiveMaxLevelForPlayer()
-        end
-
-        return ns.MAX_LEVEL
+    local xp, xpMax = UnitXP("player"), UnitXPMax("player")
+    if xp >= 0 and xpMax >= xp then
+        return xp, xpMax
     end
+end
 
-    ---@param level number
-    ---@return number? xp, number? xpMax
-    local function ReadActivityXP(level)
-        -- PLAYER_LEVEL_UP can precede the UnitLevel/XP updates. Never pair old XP with the new level.
-        if UnitLevel("player") ~= level then
-            return
-        end
-
-        local xp, xpMax = UnitXP("player"), UnitXPMax("player")
-        if type(xp) == "number" and type(xpMax) == "number" and xp >= 0 and xpMax >= xp then
-            return xp, xpMax
-        end
-    end
-
-    ---@param entries ActivityCharacterEntry[]
-    ---@param limit number
-    local function TrimActivityCharacterEntries(entries, limit)
-        while #entries > limit do
-            local removeIndex = 1
-
-            for i, previous in ipairs(entries) do
-                if previous.event == "sample" then
-                    removeIndex = i
-                    break
-                end
-            end
-
-            table.remove(entries, removeIndex)
-        end
-    end
-
-    ---@param now number
-    ---@return ActivityCharacterEntry[]? entries
-    local function PruneActivityCharacterContext(now)
-        local history = _G.RaiderIO_ActivityCharacterContext
-        if type(history) ~= "table" or history.version ~= ACTIVITY_CHARACTER_CONTEXT_VERSION then
-            return
-        end
-
-        local entries = {}
-        if type(history.entries) == "table" then
-            for _, previous in ipairs(history.entries) do
-                if type(previous) == "table"
-                    and type(previous.observedAt) == "number"
-                    and previous.observedAt >= now - ACTIVITY_CHARACTER_CONTEXT_RETENTION_SECONDS then
-                    entries[#entries + 1] = previous
-                end
+--- Removes the oldest samples first, and the oldest entries once no samples are left.
+---@param entries ActivityCharacterEntry[]
+---@param limit number
+local function TrimEntries(entries, limit)
+    while #entries > limit do
+        local removeIndex = 1
+        for i, entry in ipairs(entries) do
+            if entry.event == "sample" then
+                removeIndex = i
+                break
             end
         end
-
-        TrimActivityCharacterEntries(entries, MAX_ACTIVITY_CHARACTER_CONTEXT_ENTRIES)
-        history.entries = entries
-        return entries
+        table.remove(entries, removeIndex)
     end
+end
 
-    ---@param event string
-    ---@param newLevel? number
-    local function SaveActivityCharacterContext(event, newLevel)
-        local observedAt = GetServerTime()
-        local entries = PruneActivityCharacterContext(observedAt)
-        local history = _G.RaiderIO_ActivityCharacterContext
-        if not IsActivityTrackingEnabled()
-            or (type(history) == "table" and type(history.version) == "number" and history.version > ACTIVITY_CHARACTER_CONTEXT_VERSION) then
+--- Drops entries past the retention window. Returns nothing if the saved history has another version.
+---@param now number
+---@return ActivityCharacterEntry[]? entries
+local function PruneContext(now)
+    local history = _G.RaiderIO_ActivityCharacterContext ---@type ActivityCharacterContext?
+    if type(history) ~= "table" or history.version ~= CONTEXT_VERSION then
+        return
+    end
+    local entries = {} ---@type ActivityCharacterEntry[]
+    if type(history.entries) == "table" then
+        for _, entry in ipairs(history.entries) do
+            if type(entry) == "table" and type(entry.observedAt) == "number" and entry.observedAt >= now - CONTEXT_RETENTION_SECONDS then
+                entries[#entries + 1] = entry
+            end
+        end
+    end
+    TrimEntries(entries, MAX_CONTEXT_ENTRIES)
+    history.entries = entries
+    return entries
+end
+
+---@param event string @A game event, `RAIDERIO_PLAYER_LOGIN` or `sample`.
+---@return ActivityCharacterEvent
+local function GetEntryEvent(event)
+    if event == "PLAYER_LOGOUT" then
+        return "logout"
+    elseif event == "PLAYER_LEVEL_UP" then
+        return "level"
+    elseif event == "sample" then
+        return "sample"
+    end
+    return "login"
+end
+
+---@return ActivityCharacterEquipment[]
+local function GetEquipment()
+    local equipment = {} ---@type ActivityCharacterEquipment[]
+    for slot = 1, LAST_EQUIPMENT_SLOT do
+        local itemID = GetInventoryItemID("player", slot)
+        if itemID and itemID > 0 then
+            equipment[#equipment + 1] = { slot = slot, itemId = itemID }
+        end
+    end
+    return equipment
+end
+
+--- `PLAYER_LEVEL_UP` can arrive before the new XP values, so they are read again on the next frame.
+---@param entry ActivityCharacterEntry
+local function UpdateLevelUpXP(entry)
+    C_Timer.After(0, function()
+        if not IsTrackingEnabled() or not entry.progression then
             return
         end
-
-        local guid = UnitGUID("player")
-        local _, _, classID = UnitClass("player")
-        local level = UnitLevel("player")
-        if event == "PLAYER_LEVEL_UP" then
-            level = tonumber(newLevel)
-        end
-
-        if type(guid) ~= "string" or type(classID) ~= "number" or classID <= 0 or type(level) ~= "number" or level <= 0 then
+        local xp, xpMax = ReadXP(entry.level)
+        if not xp then
             return
         end
-
-        local eventName = event == "PLAYER_LOGOUT" and "logout"
-            or event == "PLAYER_LEVEL_UP" and "level"
-            or event == "sample" and "sample"
-            or "login"
-        local levelCap = GetActivityLevelCap()
-        local hasLevelCap = type(levelCap) == "number" and levelCap > 0
-        local recordProgression = hasLevelCap and (level < levelCap or eventName == "level")
-        local xp, xpMax
-        if recordProgression then
-            xp, xpMax = ReadActivityXP(level)
+        entry.progression.xp, entry.progression.xpMax = xp, xpMax
+        if lastEntry == entry then
+            lastXP, lastXPMax = xp, xpMax
         end
+    end)
+end
 
-        if eventName == "sample"
-            and (
-                not hasLevelCap
-                or level >= levelCap
-                or xp == nil
-                or (xp == lastActivityXP and xpMax == lastActivityXPMax and level == lastActivityLevel)
-            ) then
-            return
-        end
-
-        local entry = {
-            guid = guid,
-            classId = classID,
-            level = level,
-            observedAt = observedAt, -- seconds; the desktop consumer owns validity intervals
-            event = eventName,
+---@param event string @A game event, `RAIDERIO_PLAYER_LOGIN` or `sample`.
+---@param newLevel? number @The level from `PLAYER_LEVEL_UP`.
+local function SaveContext(event, newLevel)
+    local observedAt = GetServerTime()
+    local entries = PruneContext(observedAt)
+    local history = _G.RaiderIO_ActivityCharacterContext ---@type ActivityCharacterContext?
+    -- A newer addon version wrote the history. Leave it as it is.
+    if not IsTrackingEnabled() or (type(history) == "table" and type(history.version) == "number" and history.version > CONTEXT_VERSION) then
+        return
+    end
+    local guid = UnitGUID("player")
+    local _, _, classID = UnitClass("player")
+    local level = UnitLevel("player") ---@type number?
+    if event == "PLAYER_LEVEL_UP" then
+        level = tonumber(newLevel)
+    end
+    if not guid or not classID or classID <= 0 or not level or level <= 0 then
+        return
+    end
+    local entryEvent = GetEntryEvent(event)
+    local levelCap = GameRulesUtil.GetEffectiveMaxLevelForPlayer()
+    local recordProgression = level < levelCap or entryEvent == "level"
+    local xp, xpMax ---@type number?, number?
+    if recordProgression then
+        xp, xpMax = ReadXP(level)
+    end
+    -- A sample only matters while leveling and when something changed since the last entry.
+    if entryEvent == "sample" and (level >= levelCap or not xp or (xp == lastXP and xpMax == lastXPMax and level == lastLevel)) then
+        return
+    end
+    ---@type ActivityCharacterEntry
+    local entry = {
+        guid = guid,
+        classId = classID,
+        level = level,
+        observedAt = observedAt,
+        event = entryEvent,
+    }
+    -- At the level cap only the login and logout metadata is kept, the progression timeline stops.
+    if recordProgression then
+        entry.progression = {
+            xp = xp,
+            xpMax = xpMax,
+            uiMapId = C_Map.GetBestMapForUnit("player"),
+            levelCap = levelCap,
+            reachedMax = entryEvent == "level" and level >= levelCap,
         }
-
-        -- At cap, retain basic login/logout metadata but stop the progression timeline.
-        if recordProgression then
-            entry.progression = {
-                xp = xp,
-                xpMax = xpMax,
-                uiMapId = C_Map.GetBestMapForUnit("player"),
-                levelCap = levelCap,
-                reachedMax = eventName == "level" and level >= levelCap,
-            }
-        end
-
-        if eventName == "login" or eventName == "logout" then
-            entry.equipment = {}
-
-            for slot = 1, LAST_EQUIPMENT_SLOT do
-                local itemID = GetInventoryItemID("player", slot)
-                if type(itemID) == "number" and itemID > 0 then
-                    entry.equipment[#entry.equipment + 1] = { slot = slot, itemId = itemID }
-                end
-            end
-        end
-
-        entries = entries or {}
-        TrimActivityCharacterEntries(entries, MAX_ACTIVITY_CHARACTER_CONTEXT_ENTRIES - 1)
-        entries[#entries + 1] = entry
-        _G.RaiderIO_ActivityCharacterContext = { version = ACTIVITY_CHARACTER_CONTEXT_VERSION, entries = entries }
-        lastActivityXP, lastActivityXPMax, lastActivityLevel = xp, xpMax, level
-        lastActivityEntry = entry
-        activityXPChanged = false
-        if eventName == "level" and xp == nil then
-            C_Timer.After(0, function()
-                if not IsActivityTrackingEnabled() then
-                    return
-                end
-
-                local updatedXP, updatedMax = ReadActivityXP(level)
-                if entry.progression and updatedXP ~= nil then
-                    entry.progression.xp, entry.progression.xpMax = updatedXP, updatedMax
-                    if lastActivityEntry == entry then
-                        lastActivityXP, lastActivityXPMax = updatedXP, updatedMax
-                    end
-                end
-            end)
-        end
     end
-
-    local function StopActivityXPSampling()
-        if activityXPTicker then
-            activityXPTicker:Cancel()
-            activityXPTicker = nil
-        end
-
-        activityXPChanged = false
+    if entryEvent == "login" or entryEvent == "logout" then
+        entry.equipment = GetEquipment()
     end
-
-    ---@param level? number
-    local function RefreshActivityXPSampling(level)
-        level = tonumber(level) or UnitLevel("player")
-        local levelCap = GetActivityLevelCap()
-        if not IsActivityTrackingEnabled() or type(level) ~= "number" or level <= 0 or type(levelCap) ~= "number" or level >= levelCap then
-            StopActivityXPSampling()
-        elseif not activityXPTicker then
-            activityXPTicker = C_Timer.NewTicker(ACTIVITY_XP_SAMPLE_SECONDS, function()
-                if activityXPChanged then
-                    activityXPChanged = false
-                    SaveActivityCharacterContext("sample")
-                end
-            end)
-        end
+    entries = entries or {}
+    TrimEntries(entries, MAX_CONTEXT_ENTRIES - 1)
+    entries[#entries + 1] = entry
+    _G.RaiderIO_ActivityCharacterContext = { version = CONTEXT_VERSION, entries = entries } ---@type ActivityCharacterContext
+    lastXP, lastXPMax, lastLevel = xp, xpMax, level
+    lastEntry = entry
+    xpChanged = false
+    if entryEvent == "level" and not xp then
+        UpdateLevelUpXP(entry)
     end
+end
 
-    local function OnActivityCharacterEvent(event, newLevel)
-        SaveActivityCharacterContext(event, newLevel)
-        if event == "PLAYER_LOGOUT" then
-            StopActivityXPSampling()
-        else
-            RefreshActivityXPSampling(event == "PLAYER_LEVEL_UP" and newLevel or nil)
-        end
+local function StopXPSampling()
+    if xpTicker then
+        xpTicker:Cancel()
+        xpTicker = nil
     end
+    xpChanged = false
+end
 
-    local function OnActivityXPChanged(_, unit)
-        if activityXPTicker and unit == "player" then
-            activityXPChanged = true
-        end
+local function OnXPSampleTick()
+    if xpChanged then
+        xpChanged = false
+        SaveContext("sample")
     end
+end
 
-    local api = {}
-    -- Once stopped, this must not keep combat logging on for activity maps.
-    function api.IsEnabled(...)
-        return not stopped and IsActivityTrackingEnabled(...)
+---@param level? number @Defaults to the current player level.
+local function RefreshXPSampling(level)
+    level = tonumber(level) or UnitLevel("player")
+    if not IsTrackingEnabled() or not level or level <= 0 or level >= GameRulesUtil.GetEffectiveMaxLevelForPlayer() then
+        StopXPSampling()
+    elseif not xpTicker then
+        xpTicker = C_Timer.NewTicker(XP_SAMPLE_SECONDS, OnXPSampleTick)
     end
+end
 
-    function api.IsMap(...)
-        return not stopped and IsActivityMap(...)
+---@param event string
+---@param newLevel? number
+local function OnCharacterEvent(event, newLevel)
+    SaveContext(event, newLevel)
+    if event == "PLAYER_LOGOUT" then
+        StopXPSampling()
+    else
+        RefreshXPSampling(event == "PLAYER_LEVEL_UP" and newLevel or nil)
     end
+end
 
-    if ns.Safety then
-        ns.Safety.OnTrip("activity", function()
-            stopped = true
-            StopActivityXPSampling()
-        end)
+---@param unit string
+local function OnXPChanged(_, unit)
+    if xpTicker and unit == "player" then
+        xpChanged = true
     end
+end
 
-    function api.Update()
-        if stopped then
-            return
-        end
-        PruneActivityCharacterContext(GetServerTime())
-        RefreshActivityXPSampling()
+local function OnSettingsSaved()
+    if stopped then
+        return
     end
+    PruneContext(GetServerTime())
+    RefreshXPSampling()
+end
 
-    function api.Start()
-        callback:RegisterEvent(OnActivityCharacterEvent, "PLAYER_LEVEL_UP")
-        unguardedCallback:RegisterEvent(OnActivityCharacterEvent, "PLAYER_LOGOUT")
-        callback:RegisterEvent(OnActivityXPChanged, "PLAYER_XP_UPDATE")
+--- Once stopped, this must not keep combat logging on for activity maps.
+---@return boolean
+function activity:IsTrackingEnabled()
+    return not stopped and IsTrackingEnabled()
+end
 
-        -- Config enables on RAIDERIO_PLAYER_LOGIN, before CombatLog starts this collector.
-        OnActivityCharacterEvent("RAIDERIO_PLAYER_LOGIN")
-    end
+---@param instanceMapID number
+---@return boolean
+function activity:IsActivityMap(instanceMapID)
+    return not stopped and IsActivityMap(instanceMapID)
+end
 
-    return api
+---@return boolean
+function activity:CanLoad()
+    return config:IsEnabled()
+end
+
+function activity:OnLoad()
+    ns.Safety.OnTrip("activity", function()
+        stopped = true
+        StopXPSampling()
+    end)
+    callback:RegisterEvent(OnSettingsSaved, "RAIDERIO_SETTINGS_SAVED")
+    callback:RegisterEvent(OnCharacterEvent, "PLAYER_LEVEL_UP")
+    callback:RegisterEvent(OnXPChanged, "PLAYER_XP_UPDATE")
+    -- The logout save still has to run after this module stops.
+    unguardedCallback:RegisterEvent(OnCharacterEvent, "PLAYER_LOGOUT")
+    OnSettingsSaved()
+    OnCharacterEvent("RAIDERIO_PLAYER_LOGIN")
 end

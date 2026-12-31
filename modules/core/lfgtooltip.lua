@@ -2,6 +2,7 @@
 -- flavor: not classic_era
 
 local ns = select(2, ...) ---@class ns @The addon namespace.
+local IS_FOREVER = ns.coreutil.IS_FOREVER
 local ScrollBoxUtil = ns.coreutil.ScrollBoxUtil
 local HookUtil = ns.coreutil.HookUtil
 local canaccesstablekey = ns.coreutil.canaccesstablekey
@@ -169,12 +170,47 @@ function OnLeave()
     profile:ShowProfile(false, "player")
 end
 
+---@param entryTooltip Frame
+local function LFGBrowseSearchEntryOnHide(entryTooltip)
+    if GameTooltip:GetOwner() == entryTooltip then
+        GameTooltip:Hide()
+    end
+end
+
+---@param entryTooltip Frame
+---@param resultID number
+local function LFGBrowseSearchEntryOnShow(entryTooltip, resultID)
+    if not config:Get("enableLFGTooltips") then
+        return
+    end
+    local leaderInfo = C_LFGList.GetSearchResultLeaderInfo(resultID)
+    -- the leader is secret while chat is locked down, as in an encounter
+    if not leaderInfo or not canaccesstablekey(leaderInfo, "name", "level") or type(leaderInfo.name) ~= "string" or not util:IsMaxLevel(leaderInfo.level) then
+        LFGBrowseSearchEntryOnHide(entryTooltip)
+        return
+    end
+    -- the leader's profile goes under the group's tooltip, which sits beside the row
+    GameTooltip:SetOwner(entryTooltip, "ANCHOR_NONE")
+    GameTooltip:SetPoint("TOPLEFT", entryTooltip, "BOTTOMLEFT", 0, -2)
+    if not render:ShowProfile(GameTooltip, leaderInfo.name, render.Preset.UnitNoPadding()) then
+        GameTooltip:Hide()
+    end
+end
+
 function tooltip:CanLoad()
+    if IS_FOREVER then
+        return LFGBrowseSearchEntryTooltip and config:IsEnabled()
+    end
     return profile:IsEnabled() and LFGListFrame and LFGListFrame.SearchPanel and LFGListFrame.ApplicationViewer
 end
 
 function tooltip:OnLoad()
     self:Enable()
+    if IS_FOREVER then
+        hooksecurefunc("LFGBrowseSearchEntryTooltip_UpdateAndShow", LFGBrowseSearchEntryOnShow)
+        LFGBrowseSearchEntryTooltip:HookScript("OnHide", LFGBrowseSearchEntryOnHide)
+        return
+    end
     -- the player looking at groups
     hooksecurefunc("LFGListUtil_SetSearchEntryTooltip", SetSearchEntry)
     local hookMap = { OnEnter = OnEnter, OnLeave = OnLeave }

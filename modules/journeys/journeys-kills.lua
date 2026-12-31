@@ -1,23 +1,43 @@
+-- dependencies: validate
+
 local ns = select(2, ...) ---@class ns @The addon namespace.
 
 -- Credited kills without the combat log, which addons cannot register on Midnight or Forever. The kill XP
 -- message proves credit but only names the creature, so creatures seen earlier supply the ID. A name that
 -- could be several creatures stays a plain kill, because a guess could record a false rare kill.
+
+---@class JourneyKillsCreature @One creature ID that was seen under a name.
+---@field public id number
+---@field public name? string
+---@field public classification? string
+---@field public level? number
+
+---@class JourneyKillsName @The creatures seen under one name.
+---@field public ids table<number, JourneyKillsCreature>
+---@field public count number @How many IDs share the name. Only a count of one resolves a kill.
+---@field public seen number @The sighting sequence, for evicting the oldest name.
+
+---@class JourneyKillsNamedRow @One name's kill count in its wire form.
+---@field public name string
+---@field public count number
+
+---@class JourneyKills
 local owner = {}
 ns.JourneyKills = owner
 
 local MAX_NAMES, MAX_SPAWNS, MAX_DEATHS, MAX_NAMED_KILLS, MAX_NAME_BYTES = 512, 128, 64, 16, 128
 
-local function Known(value)
-    return type(issecretvalue) ~= "function" or not issecretvalue(value)
-end
+local Known = ns.validate.IsKnown
 
+---@param text string
+---@return string @The text with every pattern character escaped.
 local function Escape(text)
     return (text:gsub("[%^%$%(%)%%%.%[%]%*%+%-%?]", "%%%0"))
 end
 
 -- Every kill line the client has. A translation can word a group or penalty line differently from the plain
 -- line, so each one supplies its own match.
+---@type string[]
 local KILL_FORMATS = {
     "COMBATLOG_XPGAIN_FIRSTPERSON", "COMBATLOG_XPGAIN_FIRSTPERSON_GROUP", "COMBATLOG_XPGAIN_FIRSTPERSON_RAID",
 }
@@ -29,10 +49,12 @@ end
 
 --- Builds a match from each format's text around the creature's name, longest first. A Korean particle follows
 --- the name as a `|1a;b;` token that may reach us raw or resolved, so all three forms are matched.
----@param formats any[]
+---@param formats string[]
 ---@return string[]
 function owner.BuildKillPatterns(formats)
-    local patterns, seen = {}, {}
+    local patterns, seen = {}, {} ---@type string[], table<string, boolean>
+    ---@param before string
+    ---@param after string
     local function Add(before, after)
         local pattern = "^" .. Escape(before) .. "(.-)" .. Escape(after)
         if not seen[pattern] then
@@ -41,7 +63,7 @@ function owner.BuildKillPatterns(formats)
         end
     end
     for _, format in ipairs(formats) do
-        local before, after
+        local before, after ---@type string?, string @Both captures are set together.
         if type(format) == "string" then
             before, after = format:match("^(.-)%%1?%$?s(.-)%%")
         end
@@ -59,7 +81,7 @@ function owner.BuildKillPatterns(formats)
     return patterns
 end
 
-local killPatterns, killPatternsBase
+local killPatterns, killPatternsBase ---@type string[]?, string?
 
 --- Returns the creature's name, or nil for any line that is not a kill, such as quest XP.
 ---@param text any
@@ -68,9 +90,9 @@ function owner.NameFromMessage(text)
     if not Known(text) or type(text) ~= "string" then
         return nil
     end
-    local base = COMBATLOG_XPGAIN_FIRSTPERSON
+    local base = COMBATLOG_XPGAIN_FIRSTPERSON ---@type string?
     if not killPatterns or base ~= killPatternsBase then
-        local formats = {}
+        local formats = {} ---@type string[]
         for _, key in ipairs(KILL_FORMATS) do
             formats[#formats + 1] = _G[key]
         end
@@ -104,12 +126,12 @@ end
 
 --- The wire form, in a stable order so a revision's content does not depend on table order.
 ---@param counts? table<string, number>
----@return { name: string, count: number }[]?
+---@return JourneyKillsNamedRow[]?
 function owner.NamedKillRows(counts)
     if type(counts) ~= "table" or next(counts) == nil then
         return nil
     end
-    local rows = {}
+    local rows = {} ---@type JourneyKillsNamedRow[]
     for name, count in pairs(counts) do
         rows[#rows + 1] = { name = name, count = count }
     end
@@ -117,13 +139,15 @@ function owner.NamedKillRows(counts)
     return rows
 end
 
----@param rows any
+--- Checks rows in their wire form, as saved or received.
+---@param rows any @Untrusted.
 ---@return boolean
 function owner.ValidNamedKillRows(rows)
     if type(rows) ~= "table" or #rows == 0 or #rows > MAX_NAMED_KILLS then
         return false
     end
-    local seen = {}
+    local seen = {} ---@type table<string, boolean>
+    ---@param row any
     for _, row in ipairs(rows) do
         if type(row) ~= "table" or type(row.name) ~= "string" or row.name == "" or #row.name > MAX_NAME_BYTES
             or seen[row.name] or type(row.count) ~= "number" or row.count < 1 or row.count % 1 ~= 0 then
@@ -134,15 +158,18 @@ function owner.ValidNamedKillRows(rows)
     return true
 end
 
----@return table
+--- Creates the memory of one addon load: creatures seen, the units of each spawn and the deaths counted.
+---@return JourneyKillsTracker
 function owner.New()
-    local tracker = {}
-    local names, byId, nameCount, sequence = {}, {}, 0, 0
-    local spawnUnits, spawnOrder, spawnCursor = {}, {}, 0
-    local deaths, deathOrder, deathCursor = {}, {}, 0
+    local tracker = {} ---@class JourneyKillsTracker
+    local names, byId, nameCount, sequence = {}, {}, 0, 0 ---@type table<string, JourneyKillsName>, table<number, JourneyKillsCreature>, number, number
+    local spawnUnits, spawnOrder, spawnCursor = {}, {}, 0 ---@type table<string, table<string, boolean>>, string[], number
+    local deaths, deathOrder, deathCursor = {}, {}, 0 ---@type table<string, boolean|"withheld">, string[], number
 
     -- A pack shares one creature ID, so units belong to the spawn. It keeps them all, because the last one is often
     -- gone by the time it dies, as with mouseover, while an earlier one still names it.
+    ---@param guid string
+    ---@param unit string
     local function RememberSpawn(guid, unit)
         local units = spawnUnits[guid]
         if not units then
@@ -159,7 +186,7 @@ function owner.New()
     end
 
     local function EvictOldestName()
-        local oldest, oldestSeen
+        local oldest, oldestSeen ---@type string?, number?
         for name, row in pairs(names) do
             if not oldestSeen or row.seen < oldestSeen then
                 oldest, oldestSeen = name, row.seen
@@ -186,7 +213,7 @@ function owner.New()
             if nameCount >= MAX_NAMES then
                 EvictOldestName()
             end
-            row = { ids = {}, count = 0 }
+            row = { ids = {}, count = 0, seen = 0 }
             names[name] = row
             nameCount = nameCount + 1
         end
@@ -216,7 +243,7 @@ function owner.New()
 
     --- Returns the one creature with this name, or nil if there is none or more than one.
     ---@param name string
-    ---@return table?
+    ---@return JourneyKillsCreature?
     function tracker:Resolve(name)
         local row = names[name]
         if row and row.count == 1 then
@@ -226,7 +253,7 @@ function owner.New()
     end
 
     ---@param id number
-    ---@return table?
+    ---@return JourneyKillsCreature?
     function tracker:ForId(id)
         return byId[id]
     end

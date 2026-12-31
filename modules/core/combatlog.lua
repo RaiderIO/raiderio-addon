@@ -1,4 +1,4 @@
--- dependencies: module, callback, config
+-- dependencies: module, callback, config, activitytelemetry
 
 local ns = select(2, ...) ---@class ns @The addon namespace.
 local L = ns.L
@@ -7,13 +7,13 @@ local L = ns.L
 local combatlog = ns:NewModule("CombatLog") ---@type CombatLogModule
 local callback = ns:GetModule("Callback") ---@type CallbackModule
 local config = ns:GetModule("Config") ---@type ConfigModule
+local activity = ns:GetModule("ActivityTelemetry") ---@type ActivityTelemetryModule
 
 local IS_FOREVER = ns.coreutil.IS_FOREVER
 
 local clientConfig = ns:GetClientConfig()
 local enableInstanceTracking
 local CheckInstance
-local activity = ns.CreateActivityTelemetry(config, callback)
 
 local function IsAlwaysOnTrackingEnabled()
     return enableInstanceTracking
@@ -36,7 +36,6 @@ local function RetryModuleState()
 end
 
 function UpdateModuleState()
-    activity.Update()
     local enableCombatLogTracking
     if config:Get("allowClientToControlCombatLog") then
         enableCombatLogTracking = clientConfig and clientConfig.enableCombatLogTracking
@@ -45,7 +44,7 @@ function UpdateModuleState()
         enableCombatLogTracking = config:Get("enableCombatLogTracking")
     end
     enableInstanceTracking = not not enableCombatLogTracking
-    if enableInstanceTracking or IsDuelLoggingActive() or activity.IsEnabled() then
+    if enableInstanceTracking or IsDuelLoggingActive() or activity:IsTrackingEnabled() then
         if C_CVar.GetCVar("advancedCombatLogging") ~= "1" then
             if not InCombatLockdown() then
                 C_CVar.SetCVar("advancedCombatLogging", "1")
@@ -139,7 +138,7 @@ function CheckInstance(newModuleState)
         and not not (
             duelActive
             or alwaysOn
-            or activity.IsMap(instanceMapID)
+            or activity:IsActivityMap(instanceMapID)
             or (
                 enableInstanceTracking
                 and (
@@ -215,10 +214,7 @@ function combatlog:OnLoad()
     UpdateModuleState()
     callback:RegisterEvent(UpdateModuleState, "RAIDERIO_SETTINGS_SAVED")
     -- Without this, logging requested only for activity would stay on until the next zone change.
-    if ns.Safety then
-        ns.Safety.OnTrip("activity", UpdateModuleState)
-    end
-    activity.Start()
+    ns.Safety.OnTrip("activity", UpdateModuleState)
 end
 
 function combatlog:OnEnable()

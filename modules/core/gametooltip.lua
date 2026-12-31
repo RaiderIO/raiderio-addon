@@ -33,7 +33,7 @@ local function OnTooltipSetUnit(self)
             end
         end
     end
-    render:ShowProfile(self, unit)
+    render:ShowProfile(self, unit, render.Preset.Unit(render.Flags.MOD_SUMMARY_ONLY))
 end
 
 ---@param self GameTooltip

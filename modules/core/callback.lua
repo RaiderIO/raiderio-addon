@@ -1,4 +1,4 @@
--- dependencies: module
+-- dependencies: coreutil, module
 
 local ns = select(2, ...) ---@class ns @The addon namespace.
 
@@ -12,9 +12,11 @@ local unitFrames = {}
 
 local handler = CreateFrame("Frame")
 
+local CombatLogGetCurrentEventInfo = ns.coreutil.CombatLogGetCurrentEventInfo ---@type function
+
 handler:SetScript("OnEvent", function(handler, event, ...)
     if event == "COMBAT_LOG_EVENT_UNFILTERED" or event == "COMBAT_LOG_EVENT" then
-        callback:SendEvent(event, CombatLogGetCurrentEventInfo()) ---@diagnostic expect-line: undefined-global
+        callback:SendEvent(event, CombatLogGetCurrentEventInfo())
     else
         callback:SendEvent(event, ...)
     end
@@ -114,7 +116,7 @@ function callback:RegisterEvent(callbackFunc, ...)
             callbacks[event] = {}
         end
         table.insert(callbacks[event], callbackFunc)
-        pcall(handler.RegisterEvent, handler, event)
+        ns.coreutil.FrameRegisterEvent(handler, event)
     end
 end
 
@@ -133,7 +135,7 @@ function callback:RegisterUnitEvent(callbackFunc, event, ...)
         frame:SetScript("OnEvent", OnUnitEvent)
         unitFrames[event] = frame
     end
-    frame:RegisterUnitEvent(event, ...)
+    ns.coreutil.FrameRegisterUnitEvent(frame, event, ...)
 end
 
 ---@param callbackFunc CallbackModuleFunction
@@ -144,10 +146,10 @@ function callback:UnregisterEvent(callbackFunc, ...)
     callbackOnce[callbackFunc] = nil
     for _, event in ipairs(events) do
         if callbacks[event] and RemoveCallback(callbacks[event], callbackFunc) then
-            pcall(handler.UnregisterEvent, handler, event)
+            ns.coreutil.FrameUnregisterEvent(handler, event)
         end
         if unitCallbacks[event] and RemoveCallback(unitCallbacks[event], callbackFunc) then
-            unitFrames[event]:UnregisterEvent(event)
+            ns.coreutil.FrameUnregisterEvent(unitFrames[event], event)
         end
     end
 end
