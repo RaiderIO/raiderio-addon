@@ -1,4 +1,6 @@
 -- Run from addon root: lua tests/character-observations.lua.
+format = string.format
+floor = math.floor
 local guild, instance, accept = 'First Guild', 'none', true
 local bodies = {}
 local units = { player = 'Player-4618-00000001', target = 'Player-9999-00000002' }
@@ -18,8 +20,31 @@ GetServerTime = function() return 1794000000 end
 GetTime = function() return 100 end
 GetGuildInfo = function() return guild end
 IsInInstance = function() return instance ~= 'none', instance end
+UnitNameUnmodified = function() return 'Traveler' end
+C_GameRules = { IsHardcoreActive = function() return false end }
+GetInventoryItemLink = function() end
+GetInventoryItemID = function() return 1 end -- unreadable gear, until the gear tests below
+InCombatLockdown = function() return true end -- no inspections, until the inspection tests below
+CanInspect = function() return false end
+NotifyInspect = function() end
+local regionalNames = false
 C_Timer = { After = function() end }
-local ns = {}
+local function GetInteger(value, minimum, maximum)
+    if type(value) ~= 'number' or value < minimum or value > maximum or value ~= math.floor(value) then return end
+    return value
+end
+local ns = {
+    coreutil = {
+        issecretvalue = function() return false end,
+        GetGlobal = function(_, name) return _G[name] end,
+        GetInteger = GetInteger,
+        IsTrue = function(value) return value == true end,
+        RegionalUniqueNamesEnabled = function() return regionalNames end,
+    },
+    Safety = { Timers = function() return C_Timer end },
+}
+-- The shared validators always load before this file; the real ones are used.
+assert(loadfile('modules/core/validate.lua'))('RaiderIO', ns)
 assert(loadfile('modules/misc/character-observations.lua'))('RaiderIO', ns)
 local function start(protocol)
     bodies = {}
@@ -64,7 +89,7 @@ print('character observation guild collection passed')
 -- Drive the public event callback and bounded queue, including deferred reads/delivery.
 local timers, callback, whoGuild = {}, nil, 'Who Guild-Realm'
 C_Timer.After = function(_, fn) timers[#timers + 1] = fn end
-RegionalUniqueNamesEnabled = function() return true end
+regionalNames = true
 GetClassInfo = function(id) if id == 1 then return 'Warrior', 'WARRIOR' end end
 C_FriendList = {
     GetNumWhoResults = function() return 1 end,

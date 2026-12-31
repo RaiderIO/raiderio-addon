@@ -2933,6 +2933,7 @@ local function UpdatePublicSummary(publicSummary, privateSummary)
         return
     end
     if not publicSummary or publicSummary.timer ~= privateSummary.timer then
+        ---@diagnostic expect-next-line: assign-type-mismatch
         publicSummary = util:TableCopy(privateSummary) ---@type PublicReplaySummary
         publicSummary.affixes = util:TableCopy(privateSummary.affixes)
         publicSummary.bosses = util:TableCopy(privateSummary.bosses)

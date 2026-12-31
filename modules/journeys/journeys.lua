@@ -1,6 +1,8 @@
+-- dependencies: safety, coreutil, validate, module
+
 local ns = select(2, ...) ---@class ns @The addon namespace.
 
----@class JourneyContext
+---@class JourneyContext @What was true of the character when something was observed.
 ---@field public level number
 ---@field public occurredAt number
 ---@field public zoneId? number
@@ -37,6 +39,7 @@ local ns = select(2, ...) ---@class ns @The addon namespace.
 ---@field public values? number[]
 ---@field public subjectIdRange? number[]
 ---@field public valueRange? number[]
+---@field public skillLineAliases? table<number, number> @Untrusted. The base skill line of each tiered one.
 
 ---@class JourneyCatalog
 ---@field public format number
@@ -47,8 +50,42 @@ local ns = select(2, ...) ---@class ns @The addon namespace.
 ---@field public rules JourneyRule[]
 ---@field public loadingScreenProtocol? number
 ---@field public cinematicProtocol? number
+---@field public observationPartsProtocol? number
+---@field public sourceErasureProtocol? number
+---@field public observationProtocol? number
+---@field public historyOriginProtocol? number
+---@field public memoryPolicy? JourneyMemoryPolicyDocument @Untrusted until `journeys-memory-policy.lua` has copied and validated it.
+---@field public observationCapabilities? table<string, boolean> @The detectors the catalog has qualified, by name.
+---@field public weaponSubclasses? table<number, string> @The equipment category of each weapon subclass.
+---@field public craftingSpells? table<number, number> @The profession of each crafting spell.
+---@field public gatheringSpells? table<number, number> @The profession of each gathering spell.
+---@field public resurrectionSpells? table<number, { canonicalSpellId: number, type: string }>
 
----@class JourneyRecord
+---@class JourneyHistoryOrigin @Where and when an observation was first made, kept apart from how it travelled.
+---@field public version number
+---@field public kind "event"|"segment"
+---@field public installId string
+---@field public epoch string
+---@field public occurredAt number
+
+---@class JourneySource @The `source` of a semantic journal file: who writes it, and the counters of this owner.
+---@field public installId string
+---@field public epoch string
+---@field public sequence number @The last source occurrence.
+---@field public recordSequence number @The last record.
+
+---@class JourneyProof @The source occurrence a semantic record came from.
+---@field public protocol number
+---@field public installId string
+---@field public epoch string
+---@field public source string
+---@field public evidence table<string, string|number|boolean>
+---@field public sequence? number @Allocated when the first record of the occurrence is.
+---@field public parts? number @How many records the occurrence made, when the catalog and the desktop count them.
+---@field public part? number
+---@field public historyOrigin? JourneyHistoryOrigin
+
+---@class JourneyRecord @One fact.
 ---@field public id string
 ---@field public scopeId string
 ---@field public guid string
@@ -59,8 +96,9 @@ local ns = select(2, ...) ---@class ns @The addon namespace.
 ---@field public subjectName? string
 ---@field public value number
 ---@field public context JourneyContext
+---@field public observation? JourneyProof @Semantic journals only.
 
----@class JourneyObservation
+---@class JourneyObservation @One measured stretch of play: a chapter of levels in one zone.
 ---@field public id string
 ---@field public scopeId string
 ---@field public guid string
@@ -76,31 +114,133 @@ local ns = select(2, ...) ---@class ns @The addon namespace.
 ---@field public recordedSeconds number
 ---@field public gapBefore boolean
 ---@field public context JourneyContext
+---@field public historyOrigin? JourneyHistoryOrigin
+---@field public kills? JourneyKillsNamedRow[]
 
----@class JourneyCharacterState
+---@class JourneyHeartbeatLocation
+---@field public uiMapId number
+---@field public x number
+---@field public y number
+---@field public areaId number
+
+---@class JourneyHeartbeat @A periodic sign of life with the character's context.
+---@field public id string
+---@field public guid string
+---@field public scopeId string
+---@field public installId string
+---@field public sessionId string
+---@field public sequence number
+---@field public catalogRevision number
+---@field public context JourneyContext
+---@field public groupType? number
+---@field public groupSize? number
+---@field public gapBefore? boolean
+---@field public instanceId? number
+---@field public location? JourneyHeartbeatLocation
+---@field public skills? table @Checked by `JourneyProgress.ValidHeartbeat`.
+---@field public reputation? table @Checked by `JourneyProgress.ValidHeartbeat`.
+
+---@class JourneySourceReceipt @The desktop's word on which source occurrences of one owner it has in full.
+---@field public protocol number
+---@field public installId string
+---@field public scopeId string
+---@field public epoch string
+---@field public through number @Every occurrence up to this one.
+---@field public complete number[] @Later ones, ascending.
+
+---@class JourneyLogoutSnapshot @The character's context at logout, for a semantic journal.
+---@field public scopeId string
+---@field public context JourneyContext
+---@field public installId string
+---@field public sessionId string
+
+---@class JourneyLegacyClaim
+---@field public guid string
+---@field public marker string
+
+---@class JourneyLegacyPage @One page of first markers, kept unchanged until the desktop confirms it.
+---@field public protocol number
+---@field public id string
+---@field public installId string
+---@field public epoch string
+---@field public scopeId string
+---@field public claims JourneyLegacyClaim[]
+
+---@class JourneyLegacyMigration @How far the first markers of legacy journals have been handed to the desktop.
+---@field public installId string
+---@field public epoch string
+---@field public scopeId string
+---@field public markerCount number
+---@field public sequence number
+---@field public cursor string @The key of the last confirmed marker.
+---@field public page? JourneyLegacyPage
+---@field public pageLastKey? string
+
+---@class JourneyObservedCounters @What was counted for the character under one collection scope.
+---@field public scopeId string
+---@field public questsCompleted number
+---@field public deaths number
+---@field public kills? number
+---@field public heldKills? table<string, number> @Named kills that wait for a running bucket, by creature name.
+
+---@class JourneyCharacterState @The saved journal of one character.
 ---@field public pending JourneyRecord[]
 ---@field public firsts table<string, boolean>
 ---@field public firstCount number
----@field public checkpoints table<string, JourneyObservation>
----@field public heartbeats? table[]
----@field public dolls? table[]
----@field public observations? { scopeId: string, questsCompleted: number, deaths: number, kills?: number }
----@field public pendingLoot? table
+---@field public checkpoints? table<string, JourneyObservation> @By `journal.ObservationKey`.
+---@field public heartbeats? JourneyHeartbeat[]
+---@field public dolls? JourneyDollsRow[]
+---@field public progress? JourneyProgressBaseline
+---@field public pendingGroupLoot? table<string, JourneyGroupLootPending> @By "occurredAt:encounter:item:n". `JourneyGroupLoot.Validate` creates it.
+---@field public firstScopes? table<string, string> @The scope of each marker in `firsts`.
+---@field public logoutSnapshot? JourneyLogoutSnapshot
+---@field public ownerEpoch? string
+---@field public observations? JourneyObservedCounters
+---@field public pendingLoot? table<number, JourneyPendingItem> @By item ID.
 ---@field public bossAttempts? { scopeId: string, failures: table<string, number[]> }
 
----@class JourneySavedVariables
+---@class JourneySavedVariables @The `RaiderIO_Journeys` SavedVariable.
 ---@field public version number
 ---@field public journals table<string, JourneyCharacterState>
+---@field public source? JourneySource @Semantic journals only.
+---@field public erasure? JourneyErasureRegistry @Untrusted as saved; `JourneyErasure` validates it.
+---@field public semanticProtocol? number
+---@field public legacyMigration? JourneyLegacyMigration
 
----@class JourneyInstance
----@field public saved JourneySavedVariables
----@field public state JourneyCharacterState
+---@class JourneyInstanceSaved : JourneySavedVariables @The file once `journal.New` has checked it.
+---@field public source JourneySource @Created and checked for a semantic instance. Nothing reads it for any other.
+
+---@class JourneyInstanceState : JourneyCharacterState @The logged-in character's journal once `journal.New` has checked and completed it.
+---@field public observations JourneyObservedCounters @`Initialize` checks or creates it. Only the session's journal reads it.
+---@field public checkpoints table<string, JourneyObservation>
+---@field public pendingGroupLoot table<string, JourneyGroupLootPending> @`JourneyGroupLoot.Validate` creates it before group loot is captured.
+
+---@class JourneyInstance @The journal of the logged-in character, for one collection scope and addon load.
+---@field public saved JourneyInstanceSaved
+---@field public state JourneyInstanceState
 ---@field public catalog JourneyCatalog
 ---@field public guid string
 ---@field public classId number
 ---@field public scopeId string
 ---@field public loadNonce string
 ---@field public sequence number
+---@field public semantic boolean
+---@field public historyOrigin boolean @Whether this instance attaches history origins. It implies `saved.source`.
+---@field public parts boolean @Whether one source occurrence is written as numbered parts.
+---@field public activationTicketId? string @The source activation this instance was created under.
+---@field public heartbeatCursor? number @The next heartbeat to send.
+---@field public heartbeatSequence? number
+---@field public heartbeatLastAt? number
+---@field public heartbeatGap? boolean
+---@field public heartbeatRested? JourneyHeartbeatRested
+---@field public progress? JourneyProgressBaseline
+---@field public restedBonus? number
+---@field public restReading? JourneyRestReading
+---@field public memoryEpisodeIssue? string
+---@field public diagnosticSequence? number
+---@field public dollPendingLevel? number
+---@field public observationHardcore? boolean
+---@field public roamingThreatInvalidated? boolean
 ---@field public error? string
 ---@field public transportIssue? string
 ---@field public observationIssue? string
@@ -110,7 +250,21 @@ local ns = select(2, ...) ---@class ns @The addon namespace.
 ---@field public observationCursor? number
 ---@field public measurement? JourneyMeasurement
 
----@class JourneyBucket
+---@class JourneyRestReading @The last known rested state of one level and bar size. A field is kept until it is read again.
+---@field public level number
+---@field public maximum number @The size of the experience bar.
+---@field public experience? number @Rested experience.
+---@field public resting? boolean
+---@field public bonus? number @The Well Rested bonus, as a percentage.
+
+---@class JourneyHeartbeatRested @The rested values the last recorded heartbeat carried.
+---@field public units number @Hundredths of a level.
+---@field public level number
+---@field public sequence number @Of that heartbeat.
+---@field public resting? boolean
+---@field public bonus? number
+
+---@class JourneyBucket @One chapter of levels in one zone while it is being measured.
 ---@field public key string
 ---@field public segmentId string
 ---@field public chapterIndex number
@@ -126,6 +280,9 @@ local ns = select(2, ...) ---@class ns @The addon namespace.
 ---@field public sentExperience? number
 ---@field public sentSeconds? number
 ---@field public sentOccurredAt? number
+---@field public historyOrigin? JourneyHistoryOrigin
+---@field public kills table<string, number> @Named kills, by creature name.
+---@field public killsChanged? boolean @Set until the kills are published.
 
 ---@class JourneyXPSnapshot
 ---@field public level number
@@ -133,7 +290,7 @@ local ns = select(2, ...) ---@class ns @The addon namespace.
 ---@field public maximum number
 ---@field public context JourneyContext
 
----@class JourneyMeasurement
+---@class JourneyMeasurement @Turns XP and clock samples into cumulative observations.
 ---@field public instance JourneyInstance
 ---@field public buckets table<string, JourneyBucket>
 ---@field public sequence number
@@ -148,20 +305,29 @@ local ns = select(2, ...) ---@class ns @The addon namespace.
 ---@field public sample? JourneyXPSnapshot
 ---@field public pendingLevel? number
 ---@field public pendingXP? JourneyXPSnapshot
+---@field public historyOrigin? JourneyHistoryOrigin @Of the running segment.
 
-local MAX_PENDING, MAX_FIRSTS, MAX_EXPORT, JOURNAL_VERSION = 256, 4096, 1024, 2
+-- The limits live in one table, because the file is near Lua's limit of 200 locals.
+local MAX = {
+    PENDING = 256, FIRSTS = 4096, EXPORT = 1024, ENVELOPE_BYTES = 4096, LEVEL_CAP = 255,
+    SAFE_JOURNEY_NUMBER = 9007199254740991, OBSERVATION_PARTS = 32,
+    SOURCE_RECEIPTS = 128, SOURCE_SPARSE_RECEIPTS = 128,
+    OBSERVATION_BUCKETS = 512, OBSERVATION_EXPORT = 2048,
+    OBSERVED_EXPERIENCE = 100000000, RECORDED_SECONDS = 1000000000,
+    CLIENT_BUILD = 0xffffffff,
+    -- Of the event evidence.
+    RARE_TARGETS = 256, TAXI_NODES = 4096, GATHER_LOOT_SLOTS = 32, SUBJECT_NAME_BYTES = 128,
+}
+local JOURNAL_VERSION = 2
 local exportDirty = true
-local ENVELOPE_VERSION, MAX_ENVELOPE_BYTES = 1, 4096
+local ENVELOPE_VERSION = 1
 -- The catalog shape this journal reads, declared by every TOC as `X-Journey-Catalog`. Format 3 carries `game`,
 -- `levelCap` and a per-game content `revision`, which facts record.
 local CATALOG_FORMAT = 3
 local CATALOG_GAMES = { wowretail = true, wowera = true, wowclassic = true, wowforever = true }
-local MAX_LEVEL_CAP = 255
 local SEMANTIC_OBSERVATION_PROTOCOL = 2
 local HISTORY_ORIGIN_PROTOCOL = 1
-local MAX_SAFE_JOURNEY_NUMBER = 9007199254740991
-local SOURCE_RECEIPTS_PROTOCOL, MAX_OBSERVATION_PARTS = 1, 32
-local MAX_SOURCE_RECEIPTS, MAX_SOURCE_SPARSE_RECEIPTS = 128, 128
+local SOURCE_RECEIPTS_PROTOCOL = 1
 local LEGACY_CLAIM_PAGE_LIMIT, LEGACY_CLAIM_PROTOCOL = 128, 1
 local CREATION_MAX_PLAYED_SECONDS, RARE_LEVEL_GRACE, ELITE_LEVEL_GRACE = 60, 5, 1
 local OBSERVATION_TRANSPORT_BATCH, SAMPLE_INTERVAL_SECONDS = 8, 1
@@ -171,22 +337,17 @@ local MOMENT_BEACON_TYPES = { death = 2, level = 3 }
 -- A raid boss's first kill is its RAID_ENCOUNTER kill frame, flagged first (payload byte 10).
 local RAID_FIRSTS_RULE, RAID_FIRSTS_SOURCE, RAID_ENCOUNTER_BEACON = "raid-firsts", "encounter_completed", 5
 -- On Forever, statistic 1098 counts Onyxia kills from before Journeys tracking began, so such a kill is never a first.
-local ONYXIA_GAME, ONYXIA_ENCOUNTER, ONYXIA_KILLS_STATISTIC = "wowforever", 1084, 1098
+local ONYXIA = { GAME = "wowforever", ENCOUNTER = 1084, KILLS_STATISTIC = 1098 }
 local OBSERVATION_INTERVAL, CHAPTER_LEVELS = 60, 10
-local MAX_OBSERVATION_BUCKETS, MAX_OBSERVATION_EXPORT = 512, 2048
-local MAX_OBSERVED_EXPERIENCE, MAX_RECORDED_SECONDS = 100000000, 1000000000
-local MAX_CLIENT_BUILD = 0xffffffff
-local lastTestAt
+local lastTestAt ---@type number?
 
----@param value any
----@return boolean
-local function Known(value)
-    return type(issecretvalue) ~= "function" or not issecretvalue(value)
-end
+local Known = ns.validate.IsKnown
 
----@param fn? function
----@param ... any
----@return any ...
+-- Calls a game API. A missing one, an error or a secret result reads as nothing.
+---@generic A, B, C, D, E, F, G, H
+---@param fn? fun(...): A?, B?, C?, D?, E?, F?, G?, H?
+---@param ... any @The API's own arguments.
+---@return A?, B?, C?, D?, E?, F?, G?, H?
 local function Read(fn, ...)
     if type(fn) ~= "function" then
         return nil
@@ -199,12 +360,19 @@ local function Read(fn, ...)
 end
 
 ---@param value any
----@return boolean
+---@return boolean @`true` for a readable whole number from 0 to the largest one JSON keeps exact.
+---@guard value is number
 local function Number(value)
-    return Known(value) and type(value) == "number" and value >= 0 and value <= MAX_SAFE_JOURNEY_NUMBER and value == math.floor(value)
+    return Known(value) and type(value) == "number" and value >= 0 and value <= MAX.SAFE_JOURNEY_NUMBER and value == floor(value)
 end
 
 -- Provenance describes the original source observation, independently of transport or clock qualification.
+---@param origin JourneyHistoryOrigin @Untrusted.
+---@param kind "event"|"segment"
+---@param installId? string @When given, the origin must name it.
+---@param epoch? string @When given, the origin must name it.
+---@param occurredAt? number @When given, the origin must name it.
+---@return boolean
 local function ValidHistoryOrigin(origin, kind, installId, epoch, occurredAt)
     if type(origin) ~= "table" or origin.version ~= HISTORY_ORIGIN_PROTOCOL or origin.kind ~= kind
         or kind ~= "event" and kind ~= "segment"
@@ -217,6 +385,7 @@ local function ValidHistoryOrigin(origin, kind, installId, epoch, occurredAt)
         return false
     end
 
+    ---@param key string
     for key in pairs(origin) do
         if key ~= "version" and key ~= "kind" and key ~= "installId" and key ~= "epoch" and key ~= "occurredAt" then
             return false
@@ -227,12 +396,14 @@ local function ValidHistoryOrigin(origin, kind, installId, epoch, occurredAt)
 end
 
 -- Lua 5.1's implicit conversion rounds counters and can produce scientific-notation IDs.
+---@param value number
+---@return string
 local function IdentityNumber(value)
     assert(Number(value), "invalid Journey identity number")
-    return string.format("%.0f", value)
+    return format("%.0f", value)
 end
 
----@param values table
+---@param values any[]
 ---@param value any
 ---@return boolean
 local function Contains(values, value)
@@ -245,9 +416,10 @@ local function Contains(values, value)
     return false
 end
 
----@param catalog any
----@param clientVersion any
+---@param catalog? JourneyCatalog @Untrusted.
+---@param clientVersion? string
 ---@return boolean
+---@guard catalog is JourneyCatalog
 local function SupportedCatalog(catalog, clientVersion)
     return type(catalog) == "table"
         and catalog.format == CATALOG_FORMAT
@@ -256,7 +428,7 @@ local function SupportedCatalog(catalog, clientVersion)
         and catalog.revision > 0
         and Number(catalog.levelCap)
         and catalog.levelCap > 0
-        and catalog.levelCap <= MAX_LEVEL_CAP
+        and catalog.levelCap <= MAX.LEVEL_CAP
         and type(catalog.clientVersions) == "table"
         and Contains(catalog.clientVersions, clientVersion)
         and type(catalog.rules) == "table"
@@ -267,7 +439,7 @@ end
 ---@param levelCap number
 ---@return number
 local function Chapter(level, levelCap)
-    return math.min(math.floor((levelCap - 1) / CHAPTER_LEVELS), math.floor((level - 1) / CHAPTER_LEVELS))
+    return min(floor((levelCap - 1) / CHAPTER_LEVELS), floor((level - 1) / CHAPTER_LEVELS))
 end
 
 -- The key under which a rule's `once` scope records that its first fact was observed.
@@ -290,7 +462,7 @@ local function FirstMarker(game, rule, subjectId, value)
 end
 
 -- The event beacon type whose frame is this record's fact, or nil for a fact sent as a Journey message.
----@param record JourneyRecord
+---@param record { kind: string, ruleKey: string }
 ---@return number?
 local function MomentBeaconType(record)
     return MOMENT_BEACON_TYPES[record.kind] or (record.ruleKey == RAID_FIRSTS_RULE and RAID_ENCOUNTER_BEACON or nil)
@@ -305,7 +477,7 @@ local function ValidUTF8(value)
         if first < 128 then
             at = at + 1
         else
-            local count
+            local count ---@type number
             local minimum, maximum = 128, 191
             if first >= 194 and first <= 223 then
                 count = 1
@@ -350,12 +522,12 @@ local function ValidUTF8(value)
     return true
 end
 
-local Quote
+local Quote ---@type fun(value: string): string
 do
 -- JSON field names and short values repeat across every retained record. Strings are immutable;
 -- cap this cache independently of history size so it cannot retain an unbounded session vocabulary.
 local MAX_QUOTED_STRINGS, MAX_QUOTED_STRING_BYTES = 512, 64
-local quotedStrings, quotedStringCount = {}, 0
+local quotedStrings, quotedStringCount = {}, 0 ---@type table<string, string>, number
 
 ---@param value string
 ---@return string
@@ -366,7 +538,7 @@ function Quote(value)
     local quoted = '"'
         .. value:gsub('[%z\1-\31\\"]', function(c)
             local escapes = { ['"'] = '\\"', ["\\"] = "\\\\", ["\n"] = "\\n", ["\r"] = "\\r", ["\t"] = "\\t" }
-            return escapes[c] or string.format("\\u%04x", string.byte(c))
+            return escapes[c] or format("\\u%04x", string.byte(c))
         end)
         .. '"'
     if #value <= MAX_QUOTED_STRING_BYTES and quotedStringCount < MAX_QUOTED_STRINGS then
@@ -376,11 +548,13 @@ function Quote(value)
 end
 end
 
+local JSON_NULL = {}
+
+-- Writes a value as JSON with sorted keys. Raises on anything JSON cannot hold, which callers catch.
 ---@param value any
----@param seen? table<table, boolean>
+---@param seen? table<any, boolean>
 ---@param depth? number
 ---@return string
-local JSON_NULL = {}
 local function JSON(value, seen, depth)
     assert(Known(value), "secret Journey JSON value")
     depth = depth or 0
@@ -392,8 +566,8 @@ local function JSON(value, seen, depth)
         return Quote(value)
     elseif kind == "number" then
         assert(value == value and value ~= math.huge and value ~= -math.huge, "invalid Journey JSON number")
-        assert(value >= -MAX_SAFE_JOURNEY_NUMBER and value <= MAX_SAFE_JOURNEY_NUMBER, "Journey JSON number exceeds safe range")
-        return string.format("%.17g", value)
+        assert(value >= -MAX.SAFE_JOURNEY_NUMBER and value <= MAX.SAFE_JOURNEY_NUMBER, "Journey JSON number exceeds safe range")
+        return format("%.17g", value)
     elseif kind == "boolean" then
         return value and "true" or "false"
     elseif kind == "nil" then
@@ -404,8 +578,8 @@ local function JSON(value, seen, depth)
     seen = seen or {}
     assert(not seen[value], "cyclic Journey JSON value")
     seen[value] = true
-    local result = {}
-    local output
+    local result = {} ---@type string[]
+    local output ---@type string
     if #value > 0 then
         for key in pairs(value) do
             assert(Number(key) and key >= 1 and key <= #value, "mixed Journey JSON array")
@@ -417,7 +591,7 @@ local function JSON(value, seen, depth)
 
         output = "[" .. table.concat(result, ",") .. "]"
     else
-        local keys = {}
+        local keys = {} ---@type string[]
         for key in pairs(value) do
             assert(Known(key) and type(key) == "string", "invalid Journey JSON key")
             keys[#keys + 1] = key
@@ -435,10 +609,28 @@ local function JSON(value, seen, depth)
     return output
 end
 
+---@class JourneyActivationEcho @One announcement of the source activation to the desktop, with its retries.
+---@field public ticketId string
+---@field public guid string
+---@field public at number @Server time when the world was ready.
+---@field public nonce string
+---@field public worldCycle number
+---@field public attempts number
+---@field public sent? boolean
+---@field public resends? number
+---@field public closed? boolean
+---@field public closedAt? number
+---@field public closedAttempts? number
+---@field public closedSent? boolean
+---@field [string] number|boolean|nil @The two counters and the two flags, when read by name.
+
 ---@class JourneyJournal
 ---@field public error? string
+---@field public activationEcho? JourneyActivationEcho
+---@field public activationLoadNonce? string
+---@field public activationWorldCycle? number
 ---@field public CATALOG_FORMAT number The one catalog format the TOC declares as `X-Journey-Catalog`.
-local journal = { CATALOG_FORMAT = CATALOG_FORMAT } ---@type JourneyJournal
+local journal = { CATALOG_FORMAT = CATALOG_FORMAT }
 journal.SAFETY_MODULE = "journeys"
 
 --- Runs a hook inside the error boundary when the addon is fully loaded. Frame scripts are guarded by their frame.
@@ -451,11 +643,52 @@ ns.JourneyJournal = journal
 journal.ValidUTF8 = ValidUTF8
 journal.TRANSITION_HEARTBEAT_INTERVAL = 1
 journal.HEARTBEAT_INTERVAL, journal.MAX_HEARTBEATS_PER_GUID, journal.MAX_HEARTBEATS_EXPORT = 60, 1024, 2048
-local memoryPolicyStatus
-local canonicalOutside, canonicalCounter, canonicalCallbacksReady = nil, 0, false
+---@class JourneySessionMemoryPolicyStatus : JourneyMemoryPolicyStatus @The status once `Refresh` has bound it to this session.
+---@field public scopeId string
+---@field public guid string
+---@field public observedAt number
+---@field public sessionId string @The load nonce.
+
+---@class JourneyCanonicalInstanceSnapshot
+---@field public instanceType string
+---@field public instanceMapId number
+---@field public difficultyId number
+---@field public maxPlayers number
+
+---@class JourneyCanonicalInstanceObservation
+---@field public sequence number
+---@field public kind "outside"|"loading-started"|"loading-ended"|"inside"
+---@field public monotonicMs number
+---@field public event? string
+---@field public instance? JourneyCanonicalInstanceSnapshot
+
+---@class JourneyCanonicalInstanceCriteria @The `canonicalInstance` criteria of the memory policy.
+---@field public identities JourneyRoamingThreatIdentity[] @Instance map IDs.
+
+---@class JourneyCanonicalInstanceContext @What a canonical instance entry is bound to.
+---@field public scopeId string
+---@field public guid string
+---@field public sessionId string
+---@field public policyVersion string
+---@field public catalogRevision number
+---@field public clientBuild? number
+---@field public criteria JourneyCanonicalInstanceCriteria
+---@field public schemaVersion number
+---@field public capability string
+---@field public marker? number
+---@field public transport ClientBeaconModule
+
+---@class JourneyCanonicalInstancePending @An arrival being watched from the outside in.
+---@field public context JourneyCanonicalInstanceContext
+---@field public id string
+---@field public lastObservedMonotonic number
+---@field public observations JourneyCanonicalInstanceObservation[]
+
+local memoryPolicyStatus ---@type JourneySessionMemoryPolicyStatus?
+local canonicalOutside, canonicalCounter, canonicalCallbacksReady = nil, 0, false ---@type JourneyCanonicalInstancePending?, number, boolean
 
 ---@param value table
----@param field "record"|"observation"|"heartbeat"|"cinematic"|"encounterEpisode"
+---@param field "record"|"observation"|"heartbeat"|"cinematic"|"encounterEpisode"|"memoryObservation"|"closeCallEpisode"|"roamingThreat"|"canonicalInstanceEntry"|"memoryPolicyStatus"
 ---@return string? body, string? reason
 local function Envelope(value, field)
     if type(value) ~= "table" then
@@ -467,7 +700,7 @@ local function Envelope(value, field)
         return nil, "invalid Journey envelope"
     end
 
-    if #body > MAX_ENVELOPE_BYTES then
+    if #body > MAX.ENVELOPE_BYTES then
         return nil, "Journey envelope too large"
     end
 
@@ -486,6 +719,8 @@ function journal.ObservationEnvelope(observation)
     return Envelope(observation, "observation")
 end
 
+---@param heartbeat JourneyHeartbeat
+---@return string? body, string? reason
 function journal.HeartbeatEnvelope(heartbeat)
     return Envelope(heartbeat, "heartbeat")
 end
@@ -505,6 +740,8 @@ function journal.ObservationKey(observation)
 end
 
 -- A live source cannot keep publishing after its prepared activation is replaced.
+---@param instance? JourneyInstance
+---@return boolean
 function journal.SourceCollectionAllowed(instance)
     if not instance then return false end
     local config = ns.CLIENT_CONFIG
@@ -550,15 +787,13 @@ function journal.TransportOwner(instance)
     end
 
     owner = owner or registered
-    if type(owner) ~= "table" or owner.Protocol ~= 8 or type(owner.QueueMessage) ~= "function" then
+    if type(owner) ~= "table" or owner.Protocol ~= 8 then
         return false, "unsupported transport"
     end
 
-    if type(owner.GetStatus) == "function" then
-        local status = Read(owner.GetStatus, owner)
-        if type(status) ~= "table" or not status.enabled or not status.supported or not status.width then
-            return false, "beacon disabled or unsupported"
-        end
+    local status = Read(owner.GetStatus, owner)
+    if type(status) ~= "table" or not status.enabled or not status.supported or not status.width then
+        return false, "beacon disabled or unsupported"
     end
 
     return owner
@@ -586,11 +821,7 @@ function journal.Transport(instance, record)
         return false, reason
     end
 
-    local ok, accepted, issue = pcall(owner.QueueMessage, owner, JOURNEY_MESSAGE_KIND, body, record.scopeId .. ":" .. record.id, true)
-    if not ok then
-        return false, "transport unavailable"
-    end
-
+    local accepted, issue = owner:QueueMessage(JOURNEY_MESSAGE_KIND, body, record.scopeId .. ":" .. record.id, true)
     if accepted == true then
         instance.observationMilestoneAccepted = true
     end
@@ -625,22 +856,19 @@ function journal.TransportObservation(instance, observation)
     end
 
     local key = journal.ObservationKey(observation)
-    local ok, accepted, issue = pcall(
-        owner.QueueMessage,
-        owner,
+    local accepted, issue = owner:QueueMessage(
         JOURNEY_MESSAGE_KIND,
         body,
         observation.scopeId .. ":" .. observation.id,
         false,
         { key = key, revision = observation.revision }
     )
-    if not ok then
-        return false, "transport unavailable"
-    end
-
     return accepted == true, issue
 end
 
+---@param heartbeat JourneyHeartbeat @Untrusted.
+---@param guid string
+---@return boolean
 function journal.ValidHeartbeat(heartbeat, guid)
     if type(heartbeat) ~= "table" or heartbeat.guid ~= guid or type(heartbeat.scopeId) ~= "string"
         or #heartbeat.scopeId ~= 36 or type(heartbeat.installId) ~= "string"
@@ -667,6 +895,9 @@ function journal.ValidHeartbeat(heartbeat, guid)
         and Number(location.areaId) and location.areaId <= 2147483647
 end
 
+---@param state JourneyCharacterState @Untrusted.
+---@param guid string
+---@return boolean
 function journal.ValidHeartbeats(state, guid)
     if state.heartbeats == nil then return true end
     local entries = state.heartbeats
@@ -681,6 +912,9 @@ function journal.ValidHeartbeats(state, guid)
     return count == #entries
 end
 
+---@param instance JourneyInstance
+---@param heartbeat JourneyHeartbeat
+---@return boolean recorded
 function journal.RecordHeartbeat(instance, heartbeat)
     if not instance.semantic or type(heartbeat) ~= "table" or heartbeat.scopeId ~= instance.scopeId
         or heartbeat.guid ~= instance.guid or heartbeat.sessionId ~= instance.loadNonce
@@ -690,9 +924,9 @@ function journal.RecordHeartbeat(instance, heartbeat)
     local entries = instance.state.heartbeats or {}
     if #entries >= journal.MAX_HEARTBEATS_PER_GUID then
         table.remove(entries, 1)
-        instance.heartbeatCursor = math.max(1, (instance.heartbeatCursor or 1) - 1)
+        instance.heartbeatCursor = max(1, (instance.heartbeatCursor or 1) - 1)
     end
-    local total, oldestState, oldestTime = 0, nil, nil
+    local total, oldestState, oldestTime = 0, nil, nil ---@type number, JourneyCharacterState?, number?
     for _, state in pairs(instance.saved.journals) do
         local rows = state.heartbeats or {}
         total = total + #rows
@@ -701,9 +935,10 @@ function journal.RecordHeartbeat(instance, heartbeat)
         end
     end
     if total >= journal.MAX_HEARTBEATS_EXPORT and oldestState then
-        table.remove(oldestState.heartbeats, 1)
+        -- The oldest state was chosen for its first row.
+        table.remove(oldestState.heartbeats --[[@as JourneyHeartbeat[] ]], 1)
         if oldestState == instance.state then
-            instance.heartbeatCursor = math.max(1, (instance.heartbeatCursor or 1) - 1)
+            instance.heartbeatCursor = max(1, (instance.heartbeatCursor or 1) - 1)
         end
     end
     entries[#entries + 1] = heartbeat
@@ -712,13 +947,15 @@ function journal.RecordHeartbeat(instance, heartbeat)
     return true
 end
 
+---@param saved? JourneySavedVariables @Untrusted.
+---@param receipts? table<string, boolean> @Untrusted. By scope and heartbeat ID.
 function journal.AcknowledgeHeartbeats(saved, receipts)
     if type(saved) ~= "table" or saved.version ~= JOURNAL_VERSION or type(saved.journals) ~= "table" or type(receipts) ~= "table" then
         return
     end
     for _, state in pairs(saved.journals) do
         if type(state) == "table" and type(state.heartbeats) == "table" then
-            local kept = {}
+            local kept = {} ---@type JourneyHeartbeat[]
             for _, heartbeat in ipairs(state.heartbeats) do
                 local key = type(heartbeat) == "table" and type(heartbeat.scopeId) == "string"
                     and type(heartbeat.id) == "string" and heartbeat.scopeId .. ":" .. heartbeat.id
@@ -733,6 +970,7 @@ function journal.AcknowledgeHeartbeats(saved, receipts)
     end
 end
 
+---@param instance JourneyInstance
 function journal.PumpHeartbeats(instance)
     if not instance.semantic then return end
     local config = ns.CLIENT_CONFIG
@@ -749,9 +987,9 @@ function journal.PumpHeartbeats(instance)
             local body = journal.HeartbeatEnvelope(heartbeat)
             if not body then return end
             local key = heartbeat.scopeId .. ":" .. heartbeat.id
-            local ok, accepted = pcall(owner.QueueMessage, owner, JOURNEY_MESSAGE_KIND, body, key, false,
+            local accepted = owner:QueueMessage(JOURNEY_MESSAGE_KIND, body, key, false,
                 { key = key, revision = 1, heartbeat = true })
-            if not ok or not accepted then return end
+            if not accepted then return end
             attempted = attempted + 1
         end
         instance.heartbeatCursor = instance.heartbeatCursor + 1
@@ -787,7 +1025,7 @@ end
 
 ---@param instance JourneyInstance
 function journal.PumpObservations(instance)
-    local keys = {}
+    local keys = {} ---@type string[]
     for key, observation in pairs(instance.state.checkpoints or {}) do
         if observation.scopeId == instance.scopeId then
             keys[#keys + 1] = key
@@ -796,7 +1034,7 @@ function journal.PumpObservations(instance)
 
     table.sort(keys)
     instance.observationAttempts = instance.observationAttempts or {}
-    for _ = 1, math.min(OBSERVATION_TRANSPORT_BATCH, #keys) do
+    for _ = 1, min(OBSERVATION_TRANSPORT_BATCH, #keys) do
         instance.observationCursor = (instance.observationCursor or 0) % #keys + 1
         local key = keys[instance.observationCursor]
         local observation = instance.state.checkpoints[key]
@@ -812,19 +1050,24 @@ function journal.PumpObservations(instance)
     end
 end
 
+---@param instance JourneyInstance
+---@param kind "event"|"segment"
+---@param context JourneyContext
+---@return JourneyHistoryOrigin?
 function journal.HistoryOrigin(instance, kind, context)
     if not instance.historyOrigin or type(context) ~= "table" then return nil end
     local source = instance.saved.source
+    ---@type JourneyHistoryOrigin
     local origin = { version = HISTORY_ORIGIN_PROTOCOL, kind = kind, installId = source.installId,
         epoch = source.epoch, occurredAt = context.occurredAt }
     if ValidHistoryOrigin(origin, kind) then return origin end
 end
 
----@param catalog JourneyCatalog
----@param saved JourneySavedVariables?
----@param guid string
----@param classId number
----@param clientVersion string
+---@param catalog? JourneyCatalog @Untrusted.
+---@param saved JourneySavedVariables? @The SavedVariable as the game loaded it. Untrusted.
+---@param guid? string @Untrusted, as are the next two: nothing when the game could not say.
+---@param classId? number
+---@param clientVersion? string
 ---@param scopeId string
 ---@param loadNonce string
 ---@return JourneyInstance? instance, string? reason
@@ -874,7 +1117,8 @@ function journal.New(catalog, saved, guid, classId, clientVersion, scopeId, load
 
     if semantic then
         if saved.source == nil or type(saved.source) == "table" and (saved.source.installId ~= sourceInstallId or saved.source.epoch ~= loadNonce) then
-            saved.source = { installId = sourceInstallId, epoch = loadNonce, sequence = 0, recordSequence = 0 }
+            -- A semantic journal was refused above unless its installation identity is a string.
+            saved.source = { installId = sourceInstallId --[[@as string]], epoch = loadNonce, sequence = 0, recordSequence = 0 }
         end
 
         saved.semanticProtocol = SEMANTIC_OBSERVATION_PROTOCOL
@@ -923,10 +1167,10 @@ function journal.New(catalog, saved, guid, classId, clientVersion, scopeId, load
     end
 
     if type(state.pending) ~= "table"
-        or #state.pending > MAX_PENDING
+        or #state.pending > MAX.PENDING
         or type(state.firsts) ~= "table"
         or not Number(state.firstCount)
-        or state.firstCount > MAX_FIRSTS
+        or state.firstCount > MAX.FIRSTS
         or state.firstScopes ~= nil and type(state.firstScopes) ~= "table" then
         return nil, "invalid Journey journal; preserved"
     end
@@ -950,7 +1194,7 @@ function journal.New(catalog, saved, guid, classId, clientVersion, scopeId, load
         end
         if type(proof) == "table" and (proof.parts ~= nil or proof.part ~= nil)
             and (proof.protocol ~= SEMANTIC_OBSERVATION_PROTOCOL or not Number(proof.sequence) or proof.sequence < 1
-                or not Number(proof.parts) or proof.parts < 1 or proof.parts > MAX_OBSERVATION_PARTS
+                or not Number(proof.parts) or proof.parts < 1 or proof.parts > MAX.OBSERVATION_PARTS
                 or not Number(proof.part) or proof.part < 1 or proof.part > proof.parts) then
             return nil, "invalid Journey observation parts; preserved"
         end
@@ -986,9 +1230,9 @@ function journal.New(catalog, saved, guid, classId, clientVersion, scopeId, load
             or observation.firstLevel > levelCap
             or Chapter(observation.firstLevel, levelCap) ~= observation.chapterIndex
             or not Number(observation.experience)
-            or observation.experience > MAX_OBSERVED_EXPERIENCE
+            or observation.experience > MAX.OBSERVED_EXPERIENCE
             or not Number(observation.recordedSeconds)
-            or observation.recordedSeconds > MAX_RECORDED_SECONDS
+            or observation.recordedSeconds > MAX.RECORDED_SECONDS
             or type(observation.gapBefore) ~= "boolean"
             or type(observation.context) ~= "table"
             or not Number(observation.context.level)
@@ -1011,11 +1255,14 @@ function journal.New(catalog, saved, guid, classId, clientVersion, scopeId, load
         end
     end
 
-    if checkpointCount > MAX_OBSERVATION_BUCKETS then
+    if checkpointCount > MAX.OBSERVATION_BUCKETS then
         return nil, "Journey observation limit reached; preserved"
     end
 
-    ---@type JourneyInstance
+    -- Everything above checked the file and this character's journal, and completed what was missing.
+    ---@cast saved JourneyInstanceSaved
+    ---@cast state JourneyInstanceState
+    ---@class JourneyInstance
     local instance = {
         activationTicketId = type(config) == "table" and config.journeyErasureProtocol == 2 and config.journeySourceActivationTicket or nil,
         saved = saved,
@@ -1061,7 +1308,7 @@ function journal.New(catalog, saved, guid, classId, clientVersion, scopeId, load
     ---@param value number
     ---@return boolean
     function instance:IsFirst(key, source, subjectId, value)
-        if self.state.firstCount >= MAX_FIRSTS then
+        if self.state.firstCount >= MAX.FIRSTS then
             return false
         end
 
@@ -1081,6 +1328,8 @@ function journal.New(catalog, saved, guid, classId, clientVersion, scopeId, load
     ---@param baseline? boolean
     ---@param sourceScopeId? string
     ---@param subjectName? string
+    ---@param observedEvidence? table @Untrusted. What the detector saw, for a semantic record: strings, booleans and whole numbers by name.
+    ---@param historyOrigin? JourneyHistoryOrigin @Untrusted. Must be of this source and this moment.
     ---@return boolean emitted, string? reason, JourneyRecord? firstCreatedRecord
     function instance:Observe(source, subjectId, value, context, baseline, sourceScopeId, subjectName, observedEvidence, historyOrigin)
         if not Number(subjectId) or not Number(value) or type(context) ~= "table" then
@@ -1094,11 +1343,11 @@ function journal.New(catalog, saved, guid, classId, clientVersion, scopeId, load
             return false, self.error
         end
 
-        local emitted, firstCreatedRecord = false, nil
-        local observation
+        local emitted, firstCreatedRecord = false, nil ---@type boolean, JourneyRecord?
+        local observation ---@type JourneyProof?
         if self.semantic and not baseline then
             -- Identity is allocated once per source occurrence, shared by overlapping catalog rules.
-            if self.saved.source.sequence >= MAX_SAFE_JOURNEY_NUMBER then
+            if self.saved.source.sequence >= MAX.SAFE_JOURNEY_NUMBER then
                 self.error = "Journey observation sequence exhausted"
                 return false, self.error
             end
@@ -1134,7 +1383,7 @@ function journal.New(catalog, saved, guid, classId, clientVersion, scopeId, load
         end
 
         if observation and self.parts then
-            local rules, total = {}, 0
+            local rules, total = {}, 0 ---@type JourneyRule[], number
             for _, rule in ipairs(self.catalog.rules) do
                 if self:Matches(rule, source, subjectId, value) then
                     rules[#rules + 1] = rule
@@ -1142,24 +1391,25 @@ function journal.New(catalog, saved, guid, classId, clientVersion, scopeId, load
             end
 
             if #rules == 0 then return false end
-            if #rules > MAX_OBSERVATION_PARTS then
+            if #rules > MAX.OBSERVATION_PARTS then
                 self.error = "Journey observation part limit reached"
                 return false, self.error
             end
-            if self.sequence > MAX_SAFE_JOURNEY_NUMBER - #rules then
+            if self.sequence > MAX.SAFE_JOURNEY_NUMBER - #rules then
                 self.error = "Journey record sequence exhausted"
                 return false, self.error
             end
 
             for _, other in pairs(self.saved.journals) do total = total + #other.pending end
-            if #self.state.pending + #rules > MAX_PENDING or total + #rules > MAX_EXPORT then
+            if #self.state.pending + #rules > MAX.PENDING or total + #rules > MAX.EXPORT then
                 self.error = "Journey receipt queue is full"
                 return false, self.error
             end
 
             -- Every part must serialize before allocating identity or attempting optical transport.
-            local records = {}
+            local records = {} ---@type JourneyRecord[]
             for part, rule in ipairs(rules) do
+                ---@type JourneyProof
                 local proof = {
                     protocol = observation.protocol, installId = observation.installId, epoch = observation.epoch,
                     sequence = self.saved.source.sequence + 1, source = observation.source,
@@ -1169,8 +1419,10 @@ function journal.New(catalog, saved, guid, classId, clientVersion, scopeId, load
                     id = self.guid .. ":" .. self.loadNonce .. ":" .. IdentityNumber(self.sequence + part),
                     scopeId = sourceScopeId or self.scopeId, guid = self.guid, catalogRevision = self.catalog.revision,
                     ruleKey = rule.key, kind = rule.kind, subjectId = subjectId, value = value,
-                    context = {}, subjectName = subjectName, observation = proof,
+                    context = {} --[[@as table<string, string|number|boolean>]], subjectName = subjectName, observation = proof,
                 }
+                ---@param key string
+                ---@param item string|number|boolean
                 for key, item in pairs(context) do record.context[key] = item end
                 local body, reason = journal.Envelope(record)
                 if not body then self.error = reason; return false, reason end
@@ -1195,7 +1447,7 @@ function journal.New(catalog, saved, guid, classId, clientVersion, scopeId, load
                 local marker = FirstMarker(self.catalog.game, rule, subjectId, value)
                 local first = rule.once ~= "always"
                 if self.semantic and not baseline or not first or not self.state.firsts[marker] then
-                    if not self.semantic and first and not self.state.firsts[marker] and self.state.firstCount >= MAX_FIRSTS then
+                    if not self.semantic and first and not self.state.firsts[marker] and self.state.firstCount >= MAX.FIRSTS then
                         self.error = "Journey first-marker limit reached"
                         return false, self.error, firstCreatedRecord
                     end
@@ -1205,7 +1457,7 @@ function journal.New(catalog, saved, guid, classId, clientVersion, scopeId, load
                         total = total + #(other.pending or {})
                     end
 
-                    if not baseline and (#self.state.pending >= MAX_PENDING or total >= MAX_EXPORT) then
+                    if not baseline and (#self.state.pending >= MAX.PENDING or total >= MAX.EXPORT) then
                         -- A beacon frame still carries this fact; marking its first keeps later frames unflagged.
                         if not self.semantic and first and MomentBeaconType({ kind = rule.kind, ruleKey = rule.key }) then
                             self.state.firsts[marker] = true
@@ -1224,7 +1476,7 @@ function journal.New(catalog, saved, guid, classId, clientVersion, scopeId, load
                             observation.sequence = self.saved.source.sequence
                         end
 
-                        if self.sequence >= MAX_SAFE_JOURNEY_NUMBER then
+                        if self.sequence >= MAX.SAFE_JOURNEY_NUMBER then
                             self.error = "Journey record sequence exhausted"
                             return false, self.error
                         end
@@ -1242,10 +1494,12 @@ function journal.New(catalog, saved, guid, classId, clientVersion, scopeId, load
                             kind = rule.kind,
                             subjectId = subjectId,
                             value = value,
-                            context = {},
+                            context = {} --[[@as table<string, string|number|boolean>]],
                             subjectName = subjectName,
                             observation = observation,
                         }
+                        ---@param key string
+                        ---@param item string|number|boolean
                         for key, item in pairs(context) do
                             record.context[key] = item
                         end
@@ -1271,7 +1525,7 @@ function journal.New(catalog, saved, guid, classId, clientVersion, scopeId, load
                         emitted = true
                     end
 
-                    if not self.semantic and first and not self.state.firsts[marker] and self.state.firstCount < MAX_FIRSTS then
+                    if not self.semantic and first and not self.state.firsts[marker] and self.state.firstCount < MAX.FIRSTS then
                         self.state.firsts[marker] = true
                         self.state.firstScopes = self.state.firstScopes or {}
                         self.state.firstScopes[marker] = sourceScopeId or self.scopeId
@@ -1296,13 +1550,16 @@ end
 
 -- One immutable migration page at a time. The cursor advances only after the client persisted every marker,
 -- including explicit unresolved raw markers. First markers themselves are never removed.
+---@param instance JourneyInstance
+---@param receipts? table<string, boolean> @Untrusted. The pages the desktop confirmed, by page ID.
+---@return boolean ok, string? reason
 function journal.PrepareLegacyClaims(instance, receipts)
     if ns.JourneyErasure and not ns.JourneyErasure.LegacyAllowed(instance.saved) then return true end
     local saved, count = instance.saved, 0
-    local rows = {}
+    local rows = {} ---@type { key: string, guid: string, marker: string }[]
     for guid, state in pairs(saved.journals) do
         if type(guid) ~= "string" or not guid:match("^Player%-[1-9]%d*%-%x%x%x%x%x%x%x%x$") or type(state.firsts) ~= "table"
-            or not Number(state.firstCount) or state.firstCount > MAX_FIRSTS then
+            or not Number(state.firstCount) or state.firstCount > MAX.FIRSTS then
             return false, "invalid Journey legacy journal; preserved"
         end
 
@@ -1335,7 +1592,7 @@ function journal.PrepareLegacyClaims(instance, receipts)
     end
 
     if type(migration.epoch) ~= "string" or #migration.epoch > 80 or not migration.epoch:match("^[%w%-]+$")
-        or not Number(migration.markerCount) or migration.markerCount > MAX_FIRSTS * 32
+        or not Number(migration.markerCount) or migration.markerCount > MAX.FIRSTS * 32
         or not Number(migration.sequence) or type(migration.cursor) ~= "string" or #migration.cursor > 400 then
         return false, "invalid Journey legacy migration; preserved"
     end
@@ -1381,7 +1638,7 @@ function journal.PrepareLegacyClaims(instance, receipts)
     end
 
     if page == nil then
-        local claims, lastKey = {}, nil
+        local claims, lastKey = {}, nil ---@type JourneyLegacyClaim[], string?
         for _, row in ipairs(rows) do
             if row.key > migration.cursor then
                 claims[#claims + 1] = { guid = row.guid, marker = row.marker }
@@ -1423,21 +1680,21 @@ function journal.ReceiptKey(record)
         return
     end
 
-    local key = string.format("%s:beacon:%.0f:%s:%.0f", record.scopeId, beaconType, record.guid, context.occurredAt)
+    local key = format("%s:beacon:%.0f:%s:%.0f", record.scopeId, beaconType, record.guid, context.occurredAt)
     local qualifier = beaconType == MOMENT_BEACON_TYPES.level and context.level
         or beaconType == RAID_ENCOUNTER_BEACON and record.subjectId
         or nil
     if beaconType == MOMENT_BEACON_TYPES.death then
         return key
     elseif Number(qualifier) then
-        return string.format("%s:%.0f", key, qualifier)
+        return format("%s:%.0f", key, qualifier)
     end
 end
 
 -- A receipt is `true` for an admitted record, or the reason the desktop dropped one it will never admit
 -- ("out-of-scope", "catalog-revision"); either prunes it.
----@param saved JourneySavedVariables
----@param receipts table<string, boolean|string>
+---@param saved? JourneySavedVariables @Untrusted.
+---@param receipts? table<string, boolean|string> @Untrusted.
 function journal.Acknowledge(saved, receipts)
     if type(saved) ~= "table" or saved.version ~= JOURNAL_VERSION or type(saved.journals) ~= "table" or type(receipts) ~= "table" then
         return
@@ -1445,12 +1702,12 @@ function journal.Acknowledge(saved, receipts)
 
     for _, state in pairs(saved.journals) do
         if type(state) == "table" and type(state.pending) == "table" then
-            local kept = {}
+            local kept = {} ---@type JourneyRecord[]
             for _, record in ipairs(state.pending) do
                 local receipt = type(record) == "table"
                     and type(record.scopeId) == "string"
                     and type(record.id) == "string"
-                    and receipts[journal.ReceiptKey(record)]
+                    and receipts[journal.ReceiptKey(record) --[[@as string]]] -- A record without a key has no receipt.
                 if receipt ~= true and type(receipt) ~= "string" then
                     kept[#kept + 1] = record
                 else
@@ -1464,6 +1721,11 @@ function journal.Acknowledge(saved, receipts)
 end
 
 -- Range receipts cover only explicitly complete part sets. Old clients continue exact per-record receipts.
+---@param saved? JourneySavedVariables @Untrusted.
+---@param receipts? JourneySourceReceipt[] @Untrusted.
+---@param config? ClientConfig
+---@param catalog? JourneyCatalog
+---@return boolean ok, string? reason
 function journal.AcknowledgeSources(saved, receipts, config, catalog)
     if type(config) ~= "table" or type(catalog) ~= "table"
         or config.journeyObservationProtocol ~= SEMANTIC_OBSERVATION_PROTOCOL
@@ -1473,12 +1735,12 @@ function journal.AcknowledgeSources(saved, receipts, config, catalog)
         return true
     end
 
-    if type(receipts) ~= "table" or #receipts > MAX_SOURCE_RECEIPTS
+    if type(receipts) ~= "table" or #receipts > MAX.SOURCE_RECEIPTS
         or type(saved) ~= "table" or saved.version ~= JOURNAL_VERSION or type(saved.journals) ~= "table" then
         return false, "invalid Journey source receipts; preserved"
     end
 
-    local bySource, count = {}, 0
+    local bySource, count = {}, 0 ---@type table<string, { through: number, sparse: table<number, boolean> }>, number
     for key, receipt in pairs(receipts) do
         count = count + 1
         if not Number(key) or key < 1 or key > #receipts or type(receipt) ~= "table"
@@ -1486,13 +1748,13 @@ function journal.AcknowledgeSources(saved, receipts, config, catalog)
             or #receipt.installId > 80 or not receipt.installId:match("^[%w%-]+$") or receipt.installId ~= config.journeySourceInstallId
             or type(receipt.scopeId) ~= "string" or #receipt.scopeId ~= 36 or not receipt.scopeId:match("^[%x%-]+$")
             or type(receipt.epoch) ~= "string" or #receipt.epoch > 80 or not receipt.epoch:match("^[%w%-]+$")
-            or not Number(receipt.through) or type(receipt.complete) ~= "table" or #receipt.complete > MAX_SOURCE_SPARSE_RECEIPTS then
+            or not Number(receipt.through) or type(receipt.complete) ~= "table" or #receipt.complete > MAX.SOURCE_SPARSE_RECEIPTS then
             return false, "invalid Journey source receipts; preserved"
         end
 
         local sourceKey = receipt.scopeId .. ":" .. receipt.installId .. ":" .. receipt.epoch
         if bySource[sourceKey] then return false, "duplicate Journey source receipts; preserved" end
-        local sparse, sparseCount, last = {}, 0, receipt.through
+        local sparse, sparseCount, last = {}, 0, receipt.through ---@type table<number, boolean>, number, number
         for index, sequence in pairs(receipt.complete) do
             sparseCount = sparseCount + 1
             if not Number(index) or index < 1 or index > #receipt.complete or not Number(sequence) then
@@ -1510,14 +1772,14 @@ function journal.AcknowledgeSources(saved, receipts, config, catalog)
 
     for _, state in pairs(saved.journals) do
         if type(state) == "table" and type(state.pending) == "table" then
-            local kept = {}
+            local kept = {} ---@type JourneyRecord[]
             for _, record in ipairs(state.pending) do
                 local proof = type(record) == "table" and record.observation
                 local receipt = type(proof) == "table" and type(record.scopeId) == "string"
                     and type(proof.installId) == "string" and type(proof.epoch) == "string"
                     and bySource[record.scopeId .. ":" .. proof.installId .. ":" .. proof.epoch]
-                local covered = receipt and proof.protocol == SEMANTIC_OBSERVATION_PROTOCOL and Number(proof.sequence) and proof.sequence > 0
-                    and Number(proof.parts) and proof.parts > 0 and proof.parts <= MAX_OBSERVATION_PARTS
+                local covered = receipt and proof and proof.protocol == SEMANTIC_OBSERVATION_PROTOCOL and Number(proof.sequence) and proof.sequence > 0
+                    and Number(proof.parts) and proof.parts > 0 and proof.parts <= MAX.OBSERVATION_PARTS
                     and Number(proof.part) and proof.part > 0 and proof.part <= proof.parts
                     and (proof.sequence <= receipt.through or receipt.sparse[proof.sequence])
                 if not covered then kept[#kept + 1] = record else exportDirty = true end
@@ -1528,8 +1790,8 @@ function journal.AcknowledgeSources(saved, receipts, config, catalog)
     return true
 end
 
----@param saved JourneySavedVariables
----@param receipts table<string, number>
+---@param saved? JourneySavedVariables @Untrusted.
+---@param receipts? table<string, number> @Untrusted.
 function journal.AcknowledgeObservations(saved, receipts)
     if type(saved) ~= "table" or saved.version ~= JOURNAL_VERSION or type(saved.journals) ~= "table" or type(receipts) ~= "table" then
         return
@@ -1555,9 +1817,12 @@ do
 -- Pending facts, published checkpoints, heartbeats and doll rows are immutable snapshots.
 -- Their owners replace tables for revisions; only the containing queues change on receipts.
 -- Weak keys retire serialized bytes with their source rows, without changing SavedVariables.
-local exportedRows = setmetatable({}, { __mode = "k" })
+local exportedRows = setmetatable({}, { __mode = "k" }) ---@type table<table, string>
+
+---@param rows table[]
+---@return string json @A JSON array.
 local function ExportRows(rows)
-    local output = {}
+    local output = {} ---@type string[]
     for index, row in ipairs(rows) do
         local bytes = exportedRows[row]
         if not bytes then
@@ -1569,10 +1834,10 @@ local function ExportRows(rows)
     return "[" .. table.concat(output, ",") .. "]"
 end
 
----@param saved JourneySavedVariables
+---@param saved? JourneySavedVariables @Untrusted.
 ---@return string
 function journal.Export(saved)
-    local records, observations, heartbeats, snapshots, pendingLootCount = {}, {}, {}, {}, 0
+    local records, observations, heartbeats, snapshots, pendingLootCount = {}, {}, {}, {}, 0 ---@type JourneyRecord[], JourneyObservation[], JourneyHeartbeat[], table[], number
     if type(saved) == "table" and saved.version == JOURNAL_VERSION and type(saved.journals) == "table" then
         for guid, state in pairs(saved.journals) do
             if type(state) == "table" and type(state.pending) == "table" then
@@ -1590,7 +1855,7 @@ function journal.Export(saved)
                 end
 
                 if type(state.checkpoints) == "table" then
-                    local keys = {}
+                    local keys = {} ---@type string[]
                     for key in pairs(state.checkpoints) do
                         keys[#keys + 1] = key
                     end
@@ -1611,7 +1876,7 @@ function journal.Export(saved)
     end
 
     -- An empty export is an array, not the ambiguous Lua empty-table object.
-    local output = { '{"version":2,"records":', ExportRows(records) }
+    local output = { '{"version":2,"records":', ExportRows(records) } ---@type string[]
     if #observations > 0 then
         output[#output + 1] = ',"observations":' .. ExportRows(observations)
     end
@@ -1664,14 +1929,14 @@ function journal.Export(saved)
 end
 end
 
----@param context JourneyContext
+---@param context JourneyContext|JourneyEncounterEpisodesPacket
 ---@return JourneyContext
 local function CopyContext(context)
     local copy = {}
+    ---@param key string
     for key, value in pairs(context) do
         copy[key] = value
     end
-
     return copy
 end
 
@@ -1699,7 +1964,7 @@ end
 function journal.Measurement(instance)
 
     local OBSERVATION_CLOCK_TOLERANCE_SECONDS = 1
-    ---@type JourneyMeasurement
+    ---@class JourneyMeasurement
     local measurement = { instance = instance, buckets = {}, sequence = 0, gap = true, checkpointElapsed = 0 }
     local levelCap = instance.catalog.levelCap
 
@@ -1715,7 +1980,8 @@ function journal.Measurement(instance)
             self.historyOrigin = journal.HistoryOrigin(instance, "segment", self.sample and self.sample.context or context)
         end
 
-        local chapter, zone = Chapter(level, levelCap), context.zoneId
+        -- A bucket is only asked for inside a zone: `Sample` pauses on a context without one.
+        local chapter, zone = Chapter(level, levelCap), context.zoneId --[[@as number]]
         local key = instance.scopeId .. ":" .. instance.guid .. ":" .. self.segmentId .. ":" .. chapter .. ":" .. zone
         local bucket = self.buckets[key]
         if not bucket then
@@ -1730,7 +1996,7 @@ function journal.Measurement(instance)
                 end
             end
 
-            if count >= MAX_OBSERVATION_BUCKETS or total >= MAX_OBSERVATION_EXPORT then
+            if count >= MAX.OBSERVATION_BUCKETS or total >= MAX.OBSERVATION_EXPORT then
                 instance.observationIssue = "Journey observation queue is full; milestones remain available"
                 return nil
             end
@@ -1762,9 +2028,10 @@ function journal.Measurement(instance)
     ---@param now number
     function measurement:Accrue(context, now)
         if self.lastAt and (now < self.lastAt
-            or math.abs((context.occurredAt - self.clockOccurredAt) - (now - self.clockAt)) > OBSERVATION_CLOCK_TOLERANCE_SECONDS) then
+            -- The clock pair and `lastContext` are set whenever `lastAt` is.
+            or abs((context.occurredAt - self.clockOccurredAt --[[@as number]]) - (now - self.clockAt --[[@as number]])) > OBSERVATION_CLOCK_TOLERANCE_SECONDS) then
             -- Close at the last trusted pair before crediting time or XP across a clock discontinuity.
-            self:Flush(self.lastContext)
+            self:Flush(self.lastContext --[[@as JourneyContext]])
             self.active, self.sample, self.segmentId, self.pendingLevel, self.pendingXP, self.buckets = nil, nil, nil, nil, nil, {}
             self.gap, self.checkpointElapsed, self.clockAt, self.clockOccurredAt = true, 0, nil, nil
         end
@@ -1789,7 +2056,8 @@ function journal.Measurement(instance)
             self.active.killsChanged = true
             return
         end
-        local observations = instance.state.observations
+        -- Kills are only added while they are counted, which is when the counters exist.
+        local observations = instance.state.observations --[[@as JourneyObservedCounters]]
         if type(observations.heldKills) ~= "table" then
             observations.heldKills = {}
         end
@@ -1818,12 +2086,12 @@ function journal.Measurement(instance)
     function measurement:Flush(context)
         self:ReleaseHeldKills()
         for key, bucket in pairs(self.buckets) do
-            local seconds = math.floor(bucket.seconds)
+            local seconds = floor(bucket.seconds)
             if bucket.experience ~= (bucket.sentExperience or 0) or seconds ~= (bucket.sentSeconds or 0)
                 or bucket.killsChanged then
                 local snapshot = CopyContext(bucket.context)
                 -- Integer server-clock quantization cannot make a newer cumulative revision run backward.
-                snapshot.occurredAt = math.max(context.occurredAt, bucket.sentOccurredAt or context.occurredAt)
+                snapshot.occurredAt = max(context.occurredAt, bucket.sentOccurredAt or context.occurredAt)
                 bucket.revision = bucket.revision + 1
                 local observation = {
                     id = instance.guid
@@ -1852,8 +2120,8 @@ function journal.Measurement(instance)
                     context = snapshot,
                     kills = ns.JourneyKills and ns.JourneyKills.NamedKillRows(bucket.kills),
                 }
-                if observation.experience <= MAX_OBSERVED_EXPERIENCE
-                    and seconds <= MAX_RECORDED_SECONDS
+                if observation.experience <= MAX.OBSERVED_EXPERIENCE
+                    and seconds <= MAX.RECORDED_SECONDS
                     and snapshot.occurredAt >= bucket.startedAt
                     and seconds <= snapshot.occurredAt - bucket.startedAt + 1 then
                     instance.state.checkpoints[key] = observation
@@ -1911,7 +2179,7 @@ function journal.Measurement(instance)
     ---@param snapshot JourneyXPSnapshot
     ---@param now number
     function measurement:Rollover(context, snapshot, now)
-        local previous = self.sample
+        local previous = self.sample --[[@as JourneyXPSnapshot]] -- `Sample` only rolls over from a sample.
         if previous.maximum <= 0 then
             self:Pause(context, now)
             self:Begin(context, now)
@@ -1986,7 +2254,8 @@ function journal.Measurement(instance)
                     and snapshot.maximum ~= previous.maximum then
                     local confirmed = CopyContext(deferred.context)
                     confirmed.level, confirmed.experienceMax = announcedLevel, snapshot.maximum
-                    self:Rollover(confirmed, XP(confirmed, levelCap), now)
+                    -- The confirmed context has the XP of the deferred sample and the maximum of this one, both valid.
+                    self:Rollover(confirmed, XP(confirmed, levelCap) --[[@as JourneyXPSnapshot]], now)
                     if context.zoneId ~= confirmed.zoneId then
                         local settled = CopyContext(context)
                         settled.level = announcedLevel
@@ -2002,7 +2271,7 @@ function journal.Measurement(instance)
             end
 
             if context.level ~= previous.level then
-                self.pendingLevel, self.active = math.max(previous.level, context.level), nil
+                self.pendingLevel, self.active = max(previous.level, context.level), nil
                 self:Flush(context)
                 return
             end
@@ -2098,15 +2367,21 @@ function journal.Measurement(instance)
     return measurement
 end
 
+-- Assigned to session state that is only read while a journal exists.
+local UNSET = nil ---@type any
+
+-- The session: the journal of the logged-in character and what the events have said so far. `current` is unset
+-- until `Initialize` has made a journal; what runs before that checks it first.
+---@type JourneyInstance, number?, number?, string?, number?, number, JourneyMeasurement?, boolean?
 local current, playedTotal, playedAt, lastInstance, lastZone, sampleElapsed, measurement, inWorld
-local loadingScreen, resumePending, worldReadyAt, pendingCreation
+local loadingScreen, resumePending, worldReadyAt, pendingCreation ---@type boolean?, boolean?, number?, number?
 -- Onyxia's kill statistic read at this pull's ENCOUNTER_START, before the kill can count, and the latest raid-first
 -- answer with its frame.
-local onyxiaKillsAtStart, raidKillFirst
+local onyxiaKillsAtStart, raidKillFirst ---@type number?, { at?: number, encounterId: number, first: boolean }?
 
 ---@return number? kills
 local function OnyxiaKills()
-    local value = Read(GetStatistic, ONYXIA_KILLS_STATISTIC)
+    local value = Read(GetStatistic, ONYXIA.KILLS_STATISTIC)
     -- A display string; "--" when there is none.
     if value == "--" then
         return 0
@@ -2118,7 +2393,7 @@ end
 
 ---@param encounterId any
 local function OnyxiaStart(encounterId)
-    onyxiaKillsAtStart = encounterId == ONYXIA_ENCOUNTER and current.catalog.game == ONYXIA_GAME and OnyxiaKills() or nil
+    onyxiaKillsAtStart = encounterId == ONYXIA.ENCOUNTER and current.catalog.game == ONYXIA.GAME and OnyxiaKills() or nil
 end
 
 -- The pull's ENCOUNTER_START reading excludes this kill. Without one (a reload mid-pull), the ENCOUNTER_END reading may
@@ -2126,7 +2401,7 @@ end
 ---@param encounterId number
 ---@return boolean
 local function OnyxiaKilledBefore(encounterId)
-    if encounterId ~= ONYXIA_ENCOUNTER or not current or current.catalog.game ~= ONYXIA_GAME then
+    if encounterId ~= ONYXIA.ENCOUNTER or not current or current.catalog.game ~= ONYXIA.GAME then
         return false
     end
 
@@ -2160,7 +2435,7 @@ function journal.ObserveRaidEncounter(event, encounterId, success, context, diff
     local _, instanceKind, _, _, _, _, _, instanceMapId = Read(GetInstanceInfo)
     local policy = event == "ENCOUNTER_START" and ns.JourneyClutch and journal.BeginMemoryEpisode("clutchVictory")
     local clutchEvidence = ns.JourneyClutch and ns.JourneyClutch.Observe(event, encounterId, difficultyId,
-        instanceMapId, groupSize, success, policy and policy.criteria.clutchVictory)
+        instanceMapId, groupSize, success, policy and policy.criteria.clutchVictory or nil)
     if event == "ENCOUNTER_START" then
         if current and Number(encounterId) and encounterId > 0 and instanceKind == "raid"
             and Number(instanceMapId) and instanceMapId > 0 and Number(difficultyId) then
@@ -2187,8 +2462,8 @@ function journal.ObserveRaidEncounter(event, encounterId, success, context, diff
             and instanceMapId > 0 and Number(difficultyId) then
             current:Observe(instanceKind == "raid" and "raid_boss_killed" or "dungeon_boss_killed", encounterId, 0,
                 context, false, nil, nil, { instanceMapId = instanceMapId, difficultyId = difficultyId,
-                    priorKillKnown = instanceKind == "raid" and encounterId == ONYXIA_ENCOUNTER
-                        and current.catalog.game == ONYXIA_GAME and Number(onyxiaKillsAtStart)
+                    priorKillKnown = instanceKind == "raid" and encounterId == ONYXIA.ENCOUNTER
+                        and current.catalog.game == ONYXIA.GAME and Number(onyxiaKillsAtStart)
                         and onyxiaKillsAtStart > 0 and 1 or nil },
                 journal.HistoryOrigin(current, "event", context))
         end
@@ -2201,6 +2476,9 @@ function journal.ObserveRaidEncounter(event, encounterId, success, context, diff
 end
 
 -- Callers cannot start a memory episode after consent is revoked or without admitted identity.
+---@param section string @The name of a section in the policy criteria.
+---@return JourneyMemoryPolicyEpisode? episode
+---@return string? issue @Why there is no episode.
 function journal.BeginMemoryEpisode(section)
     local config = ns.CLIENT_CONFIG
     if not current or not journal.SourceCollectionAllowed(current) or type(config) ~= "table" or config.enableJourneyMetadata ~= true
@@ -2212,18 +2490,22 @@ function journal.BeginMemoryEpisode(section)
     return ns.JourneyMemoryPolicy.BeginEpisode(section, true)
 end
 
+---@return number? build @The client build, when it reads as a whole number in range.
 local function EncounterBuild()
-    local _, build = Read(GetBuildInfo)
+    local _, build = Read(GetBuildInfo) ---@type string?, string|number|nil
     if type(build) == "string" and build:match("^[1-9]%d*$") then
         build = tonumber(build)
     end
-    if not Number(build) or build < 1 or build > MAX_CLIENT_BUILD then
+    if not Number(build) or build < 1 or build > MAX.CLIENT_BUILD then
         return nil
     end
     return build
 end
 
 -- Lifecycle controls never enter the fact journal or SavedVariables recovery.
+---@param context JourneyCloseCallEpisodesContext|JourneyCloseCallEpisodesPacket @Untrusted.
+---@param terminal? boolean @A terminal control may still be sent after the world or the identity is lost.
+---@return boolean
 function journal.CloseCallEpisodeAllowed(context, terminal)
     local config = ns.CLIENT_CONFIG
     if not current or not journal.SourceCollectionAllowed(current) or type(config) ~= "table" or (config.journeyCloseCallProtocol ~= 1 and config.journeyCloseCallProtocol ~= 2)
@@ -2243,6 +2525,7 @@ function journal.CloseCallEpisodeAllowed(context, terminal)
     return terminal == true or inWorld == true and loadingScreen == false and Read(UnitGUID, "player") == current.guid
 end
 
+---@return JourneyCloseCallEpisodesContext? context @What a new close call episode is bound to, when one may start.
 function journal.CloseCallEpisodeContext()
     if not memoryPolicyStatus or inWorld ~= true or loadingScreen ~= false then
         return nil
@@ -2267,46 +2550,70 @@ function journal.CloseCallEpisodeContext()
     return context
 end
 
-local ENCOUNTER_CAPABILITY, ENCOUNTER_MAX_TRANSITIONS, ENCOUNTER_MAX_ID_LENGTH = "journey-encounter-v1", 4, 128
-local ENCOUNTER_REASONS = { loading = true, ["source-ended"] = true, clock = true, overlap = true,
-    ["encounter-mismatch"] = true, uncertainty = true, transport = true, duel = true }
-local ENCOUNTER_CONTROL_FIELDS = {
-    protocol = true, capability = true, schemaVersion = true, scopeId = true, guid = true, sessionId = true,
-    episodeId = true, sequence = true, policyVersion = true, catalogRevision = true, clientBuild = true,
-    encounterId = true, instanceMapId = true, scope = true, difficultyObserved = true,
-    difficultyId = true, startedAtServerSeconds = true, observedAtServerSeconds = true, elapsedSeconds = true, phase = true,
+local ENCOUNTER = {
+    CAPABILITY = "journey-encounter-v1", MAX_TRANSITIONS = 4, MAX_ID_LENGTH = 128,
+    ---@type table<string, true>
+    REASONS = { loading = true, ["source-ended"] = true, clock = true, overlap = true,
+        ["encounter-mismatch"] = true, uncertainty = true, transport = true, duel = true },
+    ---@type table<string, true>
+    CONTROL_FIELDS = {
+        protocol = true, capability = true, schemaVersion = true, scopeId = true, guid = true, sessionId = true,
+        episodeId = true, sequence = true, policyVersion = true, catalogRevision = true, clientBuild = true,
+        encounterId = true, instanceMapId = true, scope = true, difficultyObserved = true,
+        difficultyId = true, startedAtServerSeconds = true, observedAtServerSeconds = true, elapsedSeconds = true, phase = true,
+    },
+    ---@type table<string, table<string, true>> @The further fields of each phase.
+    PHASE_FIELDS = {
+        started = {},
+        ["player-dead"] = {},
+        gap = { reason = true },
+        ended = { encounterEndSuccess = true, playerDeathObserved = true, gapObserved = true },
+        abandoned = { reason = true, playerDeathObserved = true, gapObserved = true },
+    },
 }
-local ENCOUNTER_PHASE_FIELDS = {
-    started = {},
-    ["player-dead"] = {},
-    gap = { reason = true },
-    ended = { encounterEndSuccess = true, playerDeathObserved = true, gapObserved = true },
-    abandoned = { reason = true, playerDeathObserved = true, gapObserved = true },
-}
-local pendingEncounterContext, activeEncounterBinding
+
+---@class JourneyEncounterBinding : JourneyEncounterEpisodesContext @The started episode, which every later packet must continue.
+---@field public lastSequence number
+---@field public playerDeathObserved boolean
+---@field public gapObserved boolean
+---@field public observationOffer? number @`journeyMemoryObservationProtocol` at the start.
+---@field public sourceMarker? number @`beaconConfigMarker` at the start.
+---@field public sourceTransport ClientBeaconModule
+---@field public protocol? number @Only set, to 2, for protocol 2.
+---@field public startedAtServerSeconds number @Protocol 2: only set and only read for it.
+---@field public lastElapsedSeconds number @Protocol 2: only set and only read for it.
+---@field public lastObservedAtServerSeconds number @Protocol 2: only set and only read for it.
+
+local pendingEncounterContext, activeEncounterBinding ---@type JourneyEncounterEpisodesContext?, JourneyEncounterBinding?
+
+---@return number? protocol @The encounter protocol the desktop offers, when this file can speak it.
 local function EncounterProtocol()
     local config = ns.CLIENT_CONFIG
     local protocol = type(config) == "table" and config.journeyEncounterProtocol
     if protocol == 1 then return 1 end
     local roster = ns.JourneyRosterEpisodes
-    if protocol == 2 and type(roster) == "table" and type(roster.ValidateEvidence) == "function" then return 2 end
+    if protocol == 2 and roster then return 2 end
     return nil
 end
 
 
+---@param value any
+---@return boolean
+---@guard value is number
 local function EncounterFiniteNumber(value)
     return Known(value) and type(value) == "number" and value == value and value >= 0 and value < math.huge
 end
 
+---@return JourneyEncounterEpisodesScope? scope @Nothing when the instance cannot hold an encounter episode.
+---@return number? mapId
+---@return number? difficultyId @Nothing when it could not be read.
 local function EncounterInstance()
-    if type(GetInstanceInfo) ~= "function" then
+    ---@type string, string, number?, string, number, number, boolean?, number
+    local _, kind, difficultyId, _, _, _, _, mapId = GetInstanceInfo()
+    if not Known(kind) or type(kind) ~= "string" or not Number(mapId) or mapId > MAX.CLIENT_BUILD then
         return nil
     end
-    local ok, _, kind, difficultyId, _, _, _, _, mapId = pcall(GetInstanceInfo)
-    if not ok or not Known(kind) or type(kind) ~= "string" or not Number(mapId) or mapId > MAX_CLIENT_BUILD then
-        return nil
-    end
-    local scope
+    local scope ---@type JourneyEncounterEpisodesScope
     if kind == "party" or kind == "raid" then
         scope = kind
         if mapId == 0 then return nil end
@@ -2315,28 +2622,42 @@ local function EncounterInstance()
     else
         return nil
     end
-    if not Known(difficultyId) or not Number(difficultyId) or difficultyId > MAX_CLIENT_BUILD then
+    if not Known(difficultyId) or not Number(difficultyId) or difficultyId > MAX.CLIENT_BUILD then
         difficultyId = nil
     end
     return scope, mapId, difficultyId
 end
 
+---@param value any
+---@param maximum number
+---@return boolean
+---@guard value is string
 local function EncounterString(value, maximum)
     return Known(value) and type(value) == "string" and #value > 0 and #value <= maximum
 end
 
+---@param value any
+---@return boolean
+---@guard value is string
 local function EncounterOpaque(value)
-    return EncounterString(value, ENCOUNTER_MAX_ID_LENGTH) and value:match("^[A-Za-z0-9][A-Za-z0-9:_.%-]*$") ~= nil
+    return EncounterString(value, ENCOUNTER.MAX_ID_LENGTH) and value:match("^[A-Za-z0-9][A-Za-z0-9:_.%-]*$") ~= nil
 end
 
+---@param value any
+---@return boolean
+---@guard value is string
 local function EncounterUUID(value)
     return EncounterString(value, 36) and #value == 36 and value:match("^[0-9a-fA-F%-]+$") ~= nil
 end
 
+---@param value any
+---@return boolean
+---@guard value is string
 local function EncounterGuid(value)
     return EncounterString(value, 128) and value:match("^Player%-[1-9]%d*%-[0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f]$") ~= nil
 end
 
+---@return boolean
 local function EncounterEpisodeSourceReady()
     local config = ns.CLIENT_CONFIG
     if not current or type(config) ~= "table" or not EncounterProtocol()
@@ -2354,11 +2675,13 @@ local function EncounterEpisodeSourceReady()
         and EncounterUUID(config.journeyMetadataScope.id) and EncounterGuid(guid) and guid == current.guid
 end
 
+---@return boolean
 function journal.EncounterEpisodeReady()
     return EncounterEpisodeSourceReady()
 end
 
 -- This codec's explicit protocol support is distinct from adapter/library presence.
+---@return number? protocol
 function journal.EncounterEpisodeProtocol()
     return EncounterProtocol()
 end
@@ -2366,13 +2689,13 @@ end
 ---@param encounterId number
 ---@param difficultyObserved boolean
 ---@param difficultyId number?
----@return table?
+---@return JourneyEncounterEpisodesContext?
 function journal.EncounterEpisodeContext(encounterId, difficultyObserved, difficultyId)
     if not journal.EncounterEpisodeReady() or not memoryPolicyStatus or memoryPolicyStatus.schemaVersion ~= 2
         or memoryPolicyStatus.capability ~= "journey-memory-v2" or memoryPolicyStatus.encounterProtocol ~= EncounterProtocol()
-        or not Number(encounterId) or encounterId < 1 or encounterId > MAX_CLIENT_BUILD
+        or not Number(encounterId) or encounterId < 1 or encounterId > MAX.CLIENT_BUILD
         or not Known(difficultyObserved) or type(difficultyObserved) ~= "boolean"
-        or (difficultyObserved and (not Number(difficultyId) or difficultyId > MAX_CLIENT_BUILD))
+        or (difficultyObserved and (not Number(difficultyId) or difficultyId > MAX.CLIENT_BUILD))
         or (not difficultyObserved and difficultyId ~= nil) then
         return nil
     end
@@ -2383,7 +2706,7 @@ function journal.EncounterEpisodeContext(encounterId, difficultyObserved, diffic
         or difficultyObserved and apiDifficulty ~= nil and apiDifficulty ~= difficultyId then
         return nil
     end
-    local context = {
+    local context = { ---@type JourneyEncounterEpisodesContext
         schemaVersion = episode.schemaVersion, scopeId = current.scopeId, guid = current.guid,
         sessionId = memoryPolicyStatus.sessionId, policyVersion = episode.policyVersion,
         catalogRevision = episode.catalogRevision, clientBuild = build, encounterId = encounterId,
@@ -2394,7 +2717,7 @@ function journal.EncounterEpisodeContext(encounterId, difficultyObserved, diffic
     return context
 end
 
----@param context table
+---@param context JourneyEncounterEpisodesContext @Untrusted.
 ---@param eventDifficultyObserved? boolean
 ---@param eventDifficultyId? number
 ---@return boolean
@@ -2415,7 +2738,7 @@ function journal.EncounterEpisodeInstanceMatches(context, eventDifficultyObserve
     return true
 end
 
----@param context table
+---@param context JourneyEncounterEpisodesContext @Untrusted.
 ---@param mode? "start"|"active"|"terminal"
 ---@return boolean
 function journal.EncounterEpisodeAllowed(context, mode)
@@ -2441,18 +2764,23 @@ function journal.DiscardJourneyEncounterEpisode()
     pendingEncounterContext, activeEncounterBinding = nil, nil
 end
 
+---@return false
 local function RejectJourneyEncounterEpisode()
     pendingEncounterContext, activeEncounterBinding = nil, nil
     return false
 end
 
 -- Separate offer: requesting observation must never silently downgrade to legacy encounter transport.
+---@return boolean
 function journal.MemoryObservationRequested()
     local config = ns.CLIENT_CONFIG
     return type(config) == "table" and config.journeyMemoryObservationProtocol ~= nil
 end
 
-local memoryObservation, memoryObservationTransport, memoryObservationMarker
+local memoryObservation, memoryObservationTransport, memoryObservationMarker ---@type JourneyMemoryObservationEngine?, ClientBeaconModule?, number?
+
+---@return JourneyMemoryObservationContext? context @What a memory observation attempt belongs to, when one may run.
+---@return ClientBeaconModule? transport
 function journal.MemoryObservationContext()
     local config = ns.CLIENT_CONFIG
     if not journal.MemoryObservationRequested() or config.journeyMemoryObservationProtocol ~= 1
@@ -2469,24 +2797,31 @@ function journal.MemoryObservationContext()
         policyVersion = policy.policyVersion, catalogRevision = policy.catalogRevision, clientBuild = EncounterBuild() }, transport
 end
 
+---@return JourneyMemoryObservationEngine? engine @Created on first use.
 local function ObservationEngine()
     if memoryObservation then return memoryObservation end
     local reducer = ns.JourneyMemoryObservation
-    if type(reducer) ~= "table" or type(reducer.New) ~= "function" then return nil end
+    if not reducer then return nil end
     memoryObservation = reducer.New(function(packet)
         local transport = journal.TransportOwner(current)
         if not transport or transport ~= memoryObservationTransport then return false end
         local body = Envelope(packet, "memoryObservation")
         if not body then return false end
-        local ok, accepted = pcall(transport.QueueMessage, transport, JOURNEY_MESSAGE_KIND, body,
+        local accepted = transport:QueueMessage(JOURNEY_MESSAGE_KIND, body,
             packet.scopeId .. ":memory-observation:" .. packet.nativeEpochId .. ":" .. packet.sequence, true)
-        return ok and accepted == true
+        return accepted == true
     end)
     return memoryObservation
 end
+
+---@return boolean
 function journal.MemoryObservationActive()
     return memoryObservation and memoryObservation.IsActive() or false
 end
+
+---@param clock? JourneyMemoryObservationClock
+---@return boolean observed
+---@return string reason @Why, when it was not.
 function journal.MemoryObservationCheck(clock)
     local context, transport = journal.MemoryObservationContext()
     local reducer = ObservationEngine()
@@ -2498,11 +2833,19 @@ function journal.MemoryObservationCheck(clock)
     memoryObservationTransport, memoryObservationMarker = transport, ns.CLIENT_CONFIG.beaconConfigMarker
     return reducer.Begin(context, clock), "transport"
 end
+
+---@param status JourneyMemoryObservationStatus
+---@param reason string
+---@param clock? JourneyMemoryObservationClock
+---@return boolean
 function journal.CloseMemoryObservation(status, reason, clock)
     if not memoryObservation then return false end
     return memoryObservation.Close(status, reason, clock)
 end
 
+---@param packet JourneyEncounterEpisodesPacket @Untrusted.
+---@param observationClock? JourneyMemoryObservationClock
+---@return boolean accepted
 function journal.DeliverJourneyEncounterEpisode(packet, observationClock)
     if activeEncounterBinding and (activeEncounterBinding.observationOffer ~= ns.CLIENT_CONFIG.journeyMemoryObservationProtocol
         or activeEncounterBinding.sourceMarker ~= ns.CLIENT_CONFIG.beaconConfigMarker
@@ -2511,24 +2854,26 @@ function journal.DeliverJourneyEncounterEpisode(packet, observationClock)
         return RejectJourneyEncounterEpisode()
     end
     if not Known(packet) or type(packet) ~= "table" then return RejectJourneyEncounterEpisode() end
+    ---@param key string
+    ---@param value string|number|boolean|table
     for key, value in pairs(packet) do
         if not Known(key) or not Known(value) then return RejectJourneyEncounterEpisode() end
     end
     if packet.protocol ~= EncounterProtocol()
-        or packet.capability ~= (packet.protocol == 2 and "journey-encounter-v2" or ENCOUNTER_CAPABILITY)
+        or packet.capability ~= (packet.protocol == 2 and "journey-encounter-v2" or ENCOUNTER.CAPABILITY)
         or packet.schemaVersion ~= 2 or not EncounterString(packet.phase, 32)
         or not journal.EncounterEpisodeAllowed(packet, packet.phase == "started" and "start"
             or packet.phase == "abandoned" and "terminal" or "active")
-        or not Number(packet.sequence) or packet.sequence < 1 or packet.sequence > ENCOUNTER_MAX_TRANSITIONS
+        or not Number(packet.sequence) or packet.sequence < 1 or packet.sequence > ENCOUNTER.MAX_TRANSITIONS
         or not EncounterOpaque(packet.sessionId) or not EncounterOpaque(packet.episodeId)
         or not EncounterUUID(packet.scopeId) or not EncounterGuid(packet.guid)
         or not EncounterString(packet.policyVersion, 16) or not packet.policyVersion:match("^[1-9]%d*$")
-        or not Number(packet.catalogRevision) or packet.catalogRevision < 1 or packet.catalogRevision > MAX_CLIENT_BUILD
-        or not Number(packet.clientBuild) or packet.clientBuild < 1 or packet.clientBuild > MAX_CLIENT_BUILD
-        or not Number(packet.encounterId) or packet.encounterId < 1 or packet.encounterId > MAX_CLIENT_BUILD
-        or not Number(packet.instanceMapId) or packet.instanceMapId > MAX_CLIENT_BUILD
+        or not Number(packet.catalogRevision) or packet.catalogRevision < 1 or packet.catalogRevision > MAX.CLIENT_BUILD
+        or not Number(packet.clientBuild) or packet.clientBuild < 1 or packet.clientBuild > MAX.CLIENT_BUILD
+        or not Number(packet.encounterId) or packet.encounterId < 1 or packet.encounterId > MAX.CLIENT_BUILD
+        or not Number(packet.instanceMapId) or packet.instanceMapId > MAX.CLIENT_BUILD
         or not Known(packet.difficultyObserved) or type(packet.difficultyObserved) ~= "boolean"
-        or (packet.difficultyObserved and (not Number(packet.difficultyId) or packet.difficultyId > MAX_CLIENT_BUILD))
+        or (packet.difficultyObserved and (not Number(packet.difficultyId) or packet.difficultyId > MAX.CLIENT_BUILD))
         or (not packet.difficultyObserved and packet.difficultyId ~= nil)
         or (packet.scope ~= "party" and packet.scope ~= "raid" and packet.scope ~= "open-world")
         or (packet.scope ~= "open-world" and packet.instanceMapId < 1)
@@ -2538,19 +2883,20 @@ function journal.DeliverJourneyEncounterEpisode(packet, observationClock)
         or packet.elapsedSeconds ~= packet.elapsedSeconds or packet.elapsedSeconds < 0 or packet.elapsedSeconds >= math.huge then
         return RejectJourneyEncounterEpisode()
     end
-    local phaseFields = ENCOUNTER_PHASE_FIELDS[packet.phase]
+    local phaseFields = ENCOUNTER.PHASE_FIELDS[packet.phase]
     if not phaseFields then return RejectJourneyEncounterEpisode() end
     local terminal = packet.phase == "ended" or packet.phase == "abandoned"
     if packet.protocol == 2 and terminal then
-        if not ns.JourneyRosterEpisodes.ValidateEvidence(packet.roster, packet) then return RejectJourneyEncounterEpisode() end
+        if not packet.roster or not ns.JourneyRosterEpisodes.ValidateEvidence(packet.roster, packet) then return RejectJourneyEncounterEpisode() end
     elseif packet.roster ~= nil then
         return RejectJourneyEncounterEpisode()
     end
+    ---@param key string
     for key in pairs(packet) do
-        if not ENCOUNTER_CONTROL_FIELDS[key] and not phaseFields[key]
+        if not ENCOUNTER.CONTROL_FIELDS[key] and not phaseFields[key]
             and not (key == "roster" and packet.protocol == 2 and terminal) then return RejectJourneyEncounterEpisode() end
     end
-    for key in pairs(ENCOUNTER_CONTROL_FIELDS) do
+    for key in pairs(ENCOUNTER.CONTROL_FIELDS) do
         if key ~= "difficultyId" or packet.difficultyObserved then
             if packet[key] == nil then return RejectJourneyEncounterEpisode() end
         end
@@ -2565,7 +2911,7 @@ function journal.DeliverJourneyEncounterEpisode(packet, observationClock)
         return RejectJourneyEncounterEpisode()
     end
     if (packet.phase == "gap" or packet.phase == "abandoned")
-        and (not EncounterString(packet.reason, 32) or not ENCOUNTER_REASONS[packet.reason]) then return RejectJourneyEncounterEpisode() end
+        and (not EncounterString(packet.reason, 32) or not ENCOUNTER.REASONS[packet.reason]) then return RejectJourneyEncounterEpisode() end
     if packet.phase == "ended" or packet.phase == "abandoned" then
         if not Known(packet.playerDeathObserved) or type(packet.playerDeathObserved) ~= "boolean"
             or not Known(packet.gapObserved) or type(packet.gapObserved) ~= "boolean"
@@ -2573,12 +2919,12 @@ function journal.DeliverJourneyEncounterEpisode(packet, observationClock)
             or (packet.phase == "ended" and (not Known(packet.encounterEndSuccess) or type(packet.encounterEndSuccess) ~= "boolean"))
             or (packet.phase == "abandoned" and not packet.gapObserved) then return RejectJourneyEncounterEpisode() end
     elseif packet.phase == "player-dead" or packet.phase == "gap" then
-        if packet.sequence >= ENCOUNTER_MAX_TRANSITIONS then return RejectJourneyEncounterEpisode() end
+        if packet.sequence >= ENCOUNTER.MAX_TRANSITIONS then return RejectJourneyEncounterEpisode() end
     end
 
     if packet.phase == "started" then
         if activeEncounterBinding or not pendingEncounterContext then return RejectJourneyEncounterEpisode() end
-        for key in pairs(ENCOUNTER_CONTROL_FIELDS) do
+        for key in pairs(ENCOUNTER.CONTROL_FIELDS) do
             if key ~= "protocol" and key ~= "capability" and key ~= "episodeId" and key ~= "sequence"
                 and key ~= "startedAtServerSeconds" and key ~= "observedAtServerSeconds" and key ~= "elapsedSeconds" and key ~= "phase"
                 and key ~= "difficultyId" and pendingEncounterContext[key] ~= packet[key] then
@@ -2597,7 +2943,7 @@ function journal.DeliverJourneyEncounterEpisode(packet, observationClock)
             or packet.observedAtServerSeconds < activeEncounterBinding.lastObservedAtServerSeconds) then
             return RejectJourneyEncounterEpisode()
         end
-        for key in pairs(ENCOUNTER_CONTROL_FIELDS) do
+        for key in pairs(ENCOUNTER.CONTROL_FIELDS) do
             if key ~= "protocol" and key ~= "capability" and key ~= "episodeId" and key ~= "sequence"
                 and key ~= "startedAtServerSeconds" and key ~= "observedAtServerSeconds" and key ~= "elapsedSeconds" and key ~= "phase"
                 and key ~= "difficultyId" and activeEncounterBinding[key] ~= packet[key] then return RejectJourneyEncounterEpisode() end
@@ -2619,24 +2965,25 @@ function journal.DeliverJourneyEncounterEpisode(packet, observationClock)
     if not transport or not observing and not body then
         return RejectJourneyEncounterEpisode()
     end
-    local ok, accepted, reason
+    local accepted, reason ---@type boolean?, string?
     if observing then
         local context, owner = journal.MemoryObservationContext()
-        ok = true
         accepted = context and owner == memoryObservationTransport and memoryObservation
-            and memoryObservation.Matches(context) and memoryObservation.Encounter(packet, observationClock)
-    else
-        ok, accepted, reason = pcall(transport.QueueMessage, transport, JOURNEY_MESSAGE_KIND, body,
+            and memoryObservation.Matches(context)
+            -- An encounter packet has every field of the observer's own class for one.
+            and memoryObservation.Encounter(packet --[[@as JourneyMemoryObservationEncounter]], observationClock)
+    elseif body then
+        accepted, reason = transport:QueueMessage(JOURNEY_MESSAGE_KIND, body,
             packet.scopeId .. ":encounter:" .. packet.episodeId .. ":" .. packet.sequence, true)
     end
-    if not ok or accepted ~= true then
+    if accepted ~= true then
         if observing then journal.CloseMemoryObservation("interrupted", "transport") end
         RejectJourneyEncounterEpisode()
         instance.memoryEpisodeIssue = type(reason) == "string" and reason or "Journey encounter control unavailable"
         return false
     end
     if packet.phase == "started" then
-        activeEncounterBinding = CopyContext(packet)
+        activeEncounterBinding = CopyContext(packet) --[[@as JourneyEncounterBinding]] -- Completed right below.
         activeEncounterBinding.observationOffer = ns.CLIENT_CONFIG.journeyMemoryObservationProtocol
         activeEncounterBinding.sourceMarker, activeEncounterBinding.sourceTransport = ns.CLIENT_CONFIG.beaconConfigMarker, transport
         activeEncounterBinding.lastSequence, activeEncounterBinding.playerDeathObserved, activeEncounterBinding.gapObserved = 1, false, false
@@ -2645,9 +2992,9 @@ function journal.DeliverJourneyEncounterEpisode(packet, observationClock)
             activeEncounterBinding.startedAtServerSeconds = packet.startedAtServerSeconds
         end
         pendingEncounterContext = nil
-    elseif packet.phase == "player-dead" then
+    elseif packet.phase == "player-dead" and activeEncounterBinding then
         activeEncounterBinding.lastSequence, activeEncounterBinding.playerDeathObserved = packet.sequence, true
-    elseif packet.phase == "gap" then
+    elseif packet.phase == "gap" and activeEncounterBinding then
         activeEncounterBinding.lastSequence, activeEncounterBinding.gapObserved = packet.sequence, true
     elseif packet.phase == "ended" or packet.phase == "abandoned" then
         activeEncounterBinding = nil
@@ -2662,13 +3009,16 @@ end
 -- Keep packet-only validators out of the main chunk's Lua 5.1 local register budget.
 do
 local CLOSE_CALL_MAX_TRANSITIONS, CLOSE_CALL_MAX_ID_LENGTH = 256, 128
+---@type table<string, true>
 local CLOSE_CALL_CANCEL_REASONS = { death = true, duel = true, uncertainty = true, ["coverage-gap"] = true,
     ["source-ended"] = true, clock = true, transport = true }
+---@type table<string, true>
 local CLOSE_CALL_CONTROL_FIELDS = {
     protocol = true, capability = true, schemaVersion = true, policyVersion = true,
     catalogRevision = true, scopeId = true, guid = true, sessionId = true,
     episodeId = true, sequence = true, episodeStartedAt = true, observedAt = true, phase = true,
 }
+---@type table<string, table<string, true>> @The further fields of each phase.
 local CLOSE_CALL_PHASE_FIELDS = {
     active = { combatActive = true, encounterActive = true, playerAlive = true },
     settling = { combatActive = true, encounterActive = true, playerAlive = true, quietSince = true },
@@ -2676,6 +3026,9 @@ local CLOSE_CALL_PHASE_FIELDS = {
         settledAt = true, quietDurationSeconds = true },
     cancelled = { reason = true },
 }
+
+---@param packet JourneyCloseCallEpisodesPacket @Untrusted.
+---@return boolean accepted
 function journal.DeliverCloseCallEpisode(packet)
     local protocol = ns.CLIENT_CONFIG and ns.CLIENT_CONFIG.journeyCloseCallProtocol
     if type(packet) ~= "table" or packet.protocol ~= protocol or (protocol ~= 1 and protocol ~= 2)
@@ -2693,6 +3046,7 @@ function journal.DeliverCloseCallEpisode(packet)
     if not phaseFields then
         return false
     end
+    ---@param key string
     for key in pairs(packet) do
         if not CLOSE_CALL_CONTROL_FIELDS[key] and not phaseFields[key]
             and not (protocol == 2 and (key == "clientBuild" or key == "producerRevision" or key == "clockPair" or key == "clientClockPair" or key == "guardSegment")) then
@@ -2726,7 +3080,8 @@ function journal.DeliverCloseCallEpisode(packet)
         if packet.phase == "settled" and (not Number(packet.settledAt) or packet.settledAt ~= packet.observedAt
             or not Known(packet.quietDurationSeconds) or type(packet.quietDurationSeconds) ~= "number"
             or not (packet.quietDurationSeconds > 0 and packet.quietDurationSeconds < math.huge)
-            or math.abs(packet.settledAt - packet.quietSince - packet.quietDurationSeconds) > 1) then
+            -- The statement above has checked `quietSince` for every phase but "active".
+            or abs(packet.settledAt - packet.quietSince --[[@as number]] - packet.quietDurationSeconds) > 1) then
             return false
         end
     end
@@ -2735,9 +3090,9 @@ function journal.DeliverCloseCallEpisode(packet)
     if not owner or not body then
         return false
     end
-    local ok, accepted, reason = pcall(owner.QueueMessage, owner, JOURNEY_MESSAGE_KIND, body,
+    local accepted, reason = owner:QueueMessage(JOURNEY_MESSAGE_KIND, body,
         current.scopeId .. ":close-call:" .. packet.episodeId .. ":" .. packet.sequence, true)
-    if not ok or accepted ~= true then
+    if accepted ~= true then
         current.memoryEpisodeIssue = type(reason) == "string" and reason or "Journey combat control unavailable"
         return false
     end
@@ -2749,11 +3104,11 @@ end
 function journal.GetStatus()
     local config, catalog = ns.CLIENT_CONFIG, ns.CLIENT_JOURNEY_CATALOG
     local scope = type(config) == "table" and config.journeyMetadataScope
-    local version, build = Read(GetBuildInfo)
+    local version, build = Read(GetBuildInfo) ---@type string?, string|number|nil
     if type(build) == "string" and build:match("^[1-9]%d*$") then
         build = tonumber(build)
     end
-    if not Number(build) or build <= 0 or build > MAX_CLIENT_BUILD then
+    if not Number(build) or build <= 0 or build > MAX.CLIENT_BUILD then
         build = nil
     end
     local owner, reason = journal.TransportOwner(current)
@@ -2773,7 +3128,7 @@ function journal.GetStatus()
         end
     end
 
-    local memoryPolicy, memoryPolicyIssue
+    local memoryPolicy, memoryPolicyIssue ---@type JourneyMemoryPolicyStatus?, string?
     if ns.JourneyMemoryPolicy then
         memoryPolicy, memoryPolicyIssue = ns.JourneyMemoryPolicy.GetStatus()
     end
@@ -2829,11 +3184,7 @@ function journal.Test(instance)
             occurredAt = occurredAt,
         },
     })
-    local ok, accepted, issue = pcall(owner.QueueMessage, owner, JOURNEY_MESSAGE_KIND, body, instance.scopeId .. ":" .. id, true)
-    if not ok then
-        return false, "transport unavailable"
-    end
-
+    local accepted, issue = owner:QueueMessage(JOURNEY_MESSAGE_KIND, body, instance.scopeId .. ":" .. id, true)
     if accepted ~= true then
         return false, issue or "transport rejected test"
     end
@@ -2842,9 +3193,15 @@ function journal.Test(instance)
     return true
 end
 
-local pendingItems = {}
-local frame = CreateFrame and CreateFrame("Frame")
-if frame and ns.Safety then ns.Safety.GuardFrame(journal.SAFETY_MODULE, frame) end
+---@class JourneyPendingItem @A looted item whose quality the game has yet to load.
+---@field public guid string
+---@field public scopeId string
+---@field public context JourneyContext
+---@field public historyOrigin? JourneyHistoryOrigin
+
+local pendingItems = {} ---@type table<number, JourneyPendingItem>
+local frame = CreateFrame("Frame")
+if ns.Safety then ns.Safety.GuardFrame(journal.SAFETY_MODULE, frame) end
 
 -- These only matter for the player. Letting the game filter them avoids handling every nearby caster.
 journal.PLAYER_UNIT_EVENTS = {
@@ -2852,17 +3209,16 @@ journal.PLAYER_UNIT_EVENTS = {
     UNIT_SPELLCAST_CHANNEL_START = true, UNIT_SPELLCAST_FAILED = true, UNIT_SPELLCAST_INTERRUPTED = true,
 }
 
--- An event one game lacks raises an error; it must not stop the remaining registrations.
 ---@param event string
 local function Listen(event)
     if ns.Safety and not ns.Safety.CanRegisterEvent(event) then
         return
     end
 
-    if journal.PLAYER_UNIT_EVENTS[event] and type(frame.RegisterUnitEvent) == "function" then
-        pcall(frame.RegisterUnitEvent, frame, event, "player")
+    if journal.PLAYER_UNIT_EVENTS[event] then
+        ns.coreutil.FrameRegisterUnitEvent(frame, event, "player")
     else
-        pcall(frame.RegisterEvent, frame, event)
+        ns.coreutil.FrameRegisterEvent(frame, event)
     end
 end
 
@@ -2885,7 +3241,7 @@ end
 
 local function CinematicQuery()
     local cinematic = Read(InCinematic)
-    local movie
+    local movie ---@type boolean?
     if type(MovieFrame) == "table" then
         movie = Read(MovieFrame.IsShown, MovieFrame)
     end
@@ -2946,7 +3302,7 @@ local function CinematicPump()
             scopeId = current.scopeId,
             loadNonce = current.loadNonce,
             guid = current.guid,
-            startedAt = Number(cinematicStartedAt) and math.min(cinematicStartedAt, now) or now,
+            startedAt = Number(cinematicStartedAt) and min(cinematicStartedAt, now) or now,
             sequence = 0,
             active = true,
             sends = 0,
@@ -3000,8 +3356,8 @@ local function CinematicPump()
         return
     end
 
-    local ok, accepted = pcall(owner.QueueMessage, owner, JOURNEY_MESSAGE_KIND, session.pending.body, session.pending.key, true)
-    if ok and accepted == true then
+    local accepted = owner:QueueMessage(JOURNEY_MESSAGE_KIND, session.pending.body, session.pending.key, true)
+    if accepted == true then
         session.queued, session.pending, session.sent = session.pending, nil, true
         session.sends, session.sentAt = session.sends + 1, now
     end
@@ -3029,7 +3385,7 @@ end
 ---@param expectedLevel? number
 ---@return JourneyContext
 local function Context(expectedLevel)
-    local util = Read(ns.GetModule, ns, "Util", true)
+    local util = Read(ns.GetModule, ns, "Util", true) ---@type UtilModule?
     local _, _, classId = Read(UnitClass, "player")
     local _, _, raceId = Read(UnitRace, "player")
     local name, realm = Read(UnitName, "player")
@@ -3080,7 +3436,7 @@ local function Context(expectedLevel)
 
     local precise = Read(GetTimePreciseSec)
     if Number(playedTotal) and type(precise) == "number" and type(playedAt) == "number" and precise >= playedAt then
-        context.playedSeconds = playedTotal + math.floor(precise - playedAt)
+        context.playedSeconds = playedTotal + floor(precise - playedAt)
     end
 
     return context
@@ -3111,23 +3467,24 @@ function journal.RestedBonus()
     local node = Number(configId) and Read(C_Traits.GetNodeInfo, configId, perk.nodeId)
     local rank = type(node) == "table" and node.activeRank
     -- The tree is not always readable (early in a login, at logout); the last rank read then still stands.
-    if Number(rank) then current.restedBonus = math.min(rank, perk.ranks) * perk.percentPerRank end
+    if Number(rank) then current.restedBonus = min(rank, perk.ranks) * perk.percentPerRank end
     if current.restedBonus and current.restedBonus > 0 then return current.restedBonus end
 end
 
 --- Rested experience below the level cap, where the game reports none as nil; nil here means it could not be read.
 ---@return number? experience
 function journal.RestedExperience()
-    if type(GetXPExhaustion) ~= "function" then return end
-    local ok, rested = pcall(GetXPExhaustion)
-    if not ok or not Known(rested) then return end
+    local rested = GetXPExhaustion()
+    if not Known(rested) then return end
     if rested == nil then return 0 end
     -- A bonus applied by the client could leave a fraction; the reader takes whole experience.
-    if type(rested) == "number" then rested = math.floor(rested) end
+    if type(rested) == "number" then rested = floor(rested) end
     if Number(rested) then return rested end
 end
 
 -- Context omits both ordinary XP fields when UnitXP is unreadable. Rest only needs the bar's maximum.
+---@param context JourneyContext
+---@return number? maximum
 function journal.RestBarMaximum(context)
     return context.experienceMax or Read(UnitXPMax, "player")
 end
@@ -3135,6 +3492,8 @@ end
 -- IsResting can clear during world teardown, and an unavailable pool then looks like a legitimate zero.
 -- XP and resting can be unreadable independently. Keep each last known value for logout, but only
 -- return a reading for a heartbeat when this call measured XP.
+---@param context JourneyContext
+---@return JourneyRestReading? reading @Only when this call read the rested experience.
 function journal.CaptureRest(context)
     local config = ns.CLIENT_CONFIG
     if not current.semantic or type(config) ~= "table" or config.journeyRestedProtocol ~= 1
@@ -3158,14 +3517,15 @@ end
 --- when either, the level or the Well Rested bonus changes, and every RESTED_REPEAT_SAMPLES otherwise. A new level
 --- rescales the same hundredths, so the reader needs the value again with that level; a change in resting or in
 --- the bonus changes how fast the pool fills.
----@param reading table?
+---@param reading JourneyRestReading? @From a `CaptureRest` that read the rested experience.
 ---@param sequence number
 ---@return number? units, boolean? resting, number? bonus
 function journal.HeartbeatRested(reading, sequence)
     if not reading then return end
     local bonus, resting = reading.bonus, reading.resting
-    local units = math.min(math.floor(journal.MAX_RESTED_UNITS * (100 + (bonus or 0)) / 100),
-        math.floor(reading.experience * journal.RESTED_UNITS_PER_LEVEL / reading.maximum))
+    local units = min(floor(journal.MAX_RESTED_UNITS * (100 + (bonus or 0)) / 100),
+        -- A reading that `CaptureRest` returns has its experience.
+        floor(reading.experience --[[@as number]] * journal.RESTED_UNITS_PER_LEVEL / reading.maximum))
     local sent = current.heartbeatRested
     if not sent or sent.units ~= units or sent.level ~= reading.level or sent.resting ~= resting
         or sent.bonus ~= bonus or sequence - sent.sequence >= journal.RESTED_REPEAT_SAMPLES then
@@ -3189,21 +3549,24 @@ function journal.HeartbeatProgress(at)
             baseline = saved
         end
     end
-    local aliases = {}
+    local aliases = {} ---@type table<number, number>
     for _, rule in ipairs(current.catalog.rules) do
+        ---@param tier number
+        ---@param base number
         for tier, base in pairs(type(rule.skillLineAliases) == "table" and rule.skillLineAliases or {}) do
             if Number(tier) and tier > 0 and Number(base) and base > 0 and tier ~= base then aliases[tier] = base end
         end
     end
-    -- Progress is optional: a failed read sends none and keeps the baseline, and the sample is recorded regardless.
-    local ok, skills, reputation, updated = pcall(reader.Sample, baseline, at, aliases)
-    if not ok then return end
+    -- Progress is optional: what the reader cannot read is left out, and the sample is recorded regardless.
+    local skills, reputation, updated = reader.Sample(baseline, at, aliases)
     if not reader.ValidHeartbeat({ skills = skills, reputation = reputation }) then
         return nil, nil, updated
     end
     return skills, reputation, updated
 end
 
+---@param interval number @The least seconds since the last heartbeat.
+---@return number? now @The precise time, when a heartbeat is due.
 function journal.HeartbeatDueAt(interval)
     local config = ns.CLIENT_CONFIG
     if not current or not current.semantic or not inWorld or loadingScreen
@@ -3219,22 +3582,26 @@ function journal.HeartbeatDueAt(interval)
     return now
 end
 
+---@param now number @From `HeartbeatDueAt`.
+---@param context JourneyContext
+---@param rest? JourneyRestReading
+---@return boolean? recorded
 function journal.Heartbeat(now, context, rest)
     if not Number(context.occurredAt) or not Number(context.level) or type(context.name) ~= "string"
         or type(context.realm) ~= "string" then return end
-    local sampleContext = {
+    local sampleContext = { ---@type JourneyContext
         name = context.name, realm = context.realm, region = context.region,
         classId = context.classId, raceId = context.raceId, level = context.level,
         occurredAt = context.occurredAt, zoneId = context.zoneId, zoneName = context.zoneName,
         experience = context.experience, experienceMax = context.experienceMax, hardcore = context.hardcore,
     }
     local homeGroup, homeRaid = Read(IsInGroup), Read(IsInRaid)
-    local instanceGroup, instanceRaid
+    local instanceGroup, instanceRaid ---@type boolean?, boolean?
     if type(LE_PARTY_CATEGORY_INSTANCE) == "number" then
         instanceGroup = Read(IsInGroup, LE_PARTY_CATEGORY_INSTANCE)
         instanceRaid = Read(IsInRaid, LE_PARTY_CATEGORY_INSTANCE)
     end
-    local groupType
+    local groupType ---@type number?
     if homeRaid == true or instanceRaid == true then
         groupType = 2
     elseif homeGroup == true or instanceGroup == true then
@@ -3242,7 +3609,7 @@ function journal.Heartbeat(now, context, rest)
     elseif homeGroup == false and (type(LE_PARTY_CATEGORY_INSTANCE) ~= "number" or instanceGroup == false) then
         groupType = 0
     end
-    local groupCategory = homeGroup ~= true and instanceGroup == true and LE_PARTY_CATEGORY_INSTANCE or nil
+    local groupCategory = homeGroup ~= true and instanceGroup == true and LE_PARTY_CATEGORY_INSTANCE or nil ---@type number?
     local groupSize = groupType and groupType > 0 and Read(GetNumGroupMembers, groupCategory)
     if not Number(groupSize) or groupSize < 2 or groupSize > 40 then groupSize = nil end
     local instanceId = select(8, Read(GetInstanceInfo))
@@ -3252,7 +3619,7 @@ function journal.Heartbeat(now, context, rest)
     current.heartbeatSequence = (current.heartbeatSequence or 0) + 1
     sampleContext.rested, sampleContext.resting, sampleContext.restedBonus =
         journal.HeartbeatRested(rest, current.heartbeatSequence)
-    if sampleContext.rested ~= nil then sampleContext.experienceMax = rest.maximum end
+    if sampleContext.rested ~= nil and rest then sampleContext.experienceMax = rest.maximum end
     local heartbeat = {
         id = current.guid .. ":" .. current.loadNonce .. ":heartbeat:" .. IdentityNumber(current.heartbeatSequence),
         scopeId = current.scopeId, guid = current.guid, catalogRevision = current.catalog.revision,
@@ -3281,6 +3648,9 @@ function journal.Heartbeat(now, context, rest)
 end
 
 -- Periodic and ordinary zone/group samples only query the game when a heartbeat is due.
+---@param interval number
+---@param context? JourneyContext @Read now when not given.
+---@return boolean? recorded
 function journal.SampleHeartbeat(interval, context)
     local now = journal.HeartbeatDueAt(interval)
     if not now then return end
@@ -3290,15 +3660,16 @@ end
 
 -- Rest transitions supply their in-world reading even when a heartbeat may be throttled.
 -- World teardown can still send a final heartbeat, using only the other context fields.
+---@param context? JourneyContext @Read now when not given.
+---@param rest? JourneyRestReading
 function journal.TransitionHeartbeat(context, rest)
     local now = journal.HeartbeatDueAt(journal.TRANSITION_HEARTBEAT_INTERVAL)
     if now then journal.Heartbeat(now, context or Context(), rest) end
 end
 
 -- Positive, read-only event evidence; all output uses the existing scoped journal and first markers.
-local OPERATION_SECONDS, MAX_RARE_TARGETS, MAX_TAXI_NODES = 60, 256, 4096
+local OPERATION_SECONDS = 60
 journal.groupLeaveIntentSeconds = 5
-local MAX_GATHER_LOOT_SLOTS, MAX_SUBJECT_NAME_BYTES = 32, 128
 -- A held join still reaches the desktop well inside its guild clip's 15 s post-roll.
 journal.guildNameWaitSeconds = 5
 local FIRST_PVP_RANK, LAST_PVP_RANK = 5, 18
@@ -3330,8 +3701,68 @@ local GATHER_SPELLS = {
         [18248] = 356,
     },
 }
-local NO_SPELLS = {}
+local NO_SPELLS = {} ---@type table<number, number>
 
+---@class JourneyGroupMembership @The group the player was last seen in.
+---@field public active boolean
+---@field public kind? "raid"|"party"
+---@field public size? number
+
+---@class JourneyTameAttempt @A Tame Beast cast that may still produce a pet.
+---@field public pets? table<number, JourneyStabledPet> @The pets owned when it began, by pet number.
+---@field public id? number @The creature ID of the target.
+---@field public at? number
+---@field public name? string
+---@field public petGuid? string @The active pet when it began.
+---@field public cast? string @The cast GUID.
+---@field public completed? boolean @The completion spell was seen.
+
+---@class JourneyStabledPet
+---@field public id number @The creature ID.
+---@field public name? string
+
+---@class JourneyGatherAttempt @A gathering cast whose loot may still arrive.
+---@field public skill number @The profession's skill line.
+---@field public at? number
+---@field public target? string @The target's GUID when it began.
+---@field public items table<number, true> @The items of the loot window that came from an appropriate source.
+---@field public source? string @The GUID the loot came from.
+
+---@class JourneyCorpseRun @A release to the graveyard and what followed.
+---@field public releasedAt number
+---@field public retrievedAt? number
+---@field public revivedAt? number
+
+-- What this session has seen so far, which later events are compared with.
+---@class JourneySessionEvidence
+---@field public observer? JourneyEvidenceObserver @Semantic journals only.
+---@field public heldCreation? number @The played time of a creation fact that waits for the intro to end.
+---@field public heldGuildJoin? { context: JourneyContext, at?: number } @A guild join that waits for the guild's name.
+---@field public groupMembership? JourneyGroupMembership
+---@field public groupLeaveIntentAt? number @When the player last asked to leave the group.
+---@field public group_joined? boolean
+---@field public guild_joined? boolean
+---@field public taxi_started? boolean
+---@field public taxiZonePending? boolean
+---@field public skills? table<number, number> @Rank by skill line.
+---@field public reputation? table<number, number> @Reaction by faction.
+---@field public auras? table<number, boolean> @Whether each watched aura was active.
+---@field public pvpRank? number
+---@field public kills? number @Lifetime honorable kills.
+---@field public battlegroundWon? boolean
+---@field public taxi? table<number, boolean> @Whether each taxi node was undiscovered.
+---@field public talents? { id?: number, ranks: table<number, number> }
+---@field public tame? JourneyTameAttempt
+---@field public gather? JourneyGatherAttempt
+---@field public rare? table<string, string|false> @The name of each rare seen, by GUID; `false` when it has none.
+---@field public trainedSpells? table<number, boolean>
+---@field public classSpellsUsed? table<number, boolean>
+---@field public bubbleAt? number
+---@field public corpseRun? JourneyCorpseRun
+---@field public coverageClosed? boolean
+---@field public startupEmitted? boolean
+---@field public startupPending? boolean
+---@field [string] boolean? @`group_joined` and `guild_joined`, when read by the name of their source.
 local evidence = {}
 
 ---@return table<number, number> skillBySpell
@@ -3345,18 +3776,20 @@ local function TameBeastSpell()
 end
 
 ---@param value any
----@return boolean
+---@return boolean @`true` for a readable, finite time that is not negative.
+---@guard value is number
 local function Time(value)
     return Known(value) and type(value) == "number" and value >= 0 and value < math.huge
 end
 
 ---@param value any
----@return string?
+---@return string? label @The value, when it is a readable name of a usable length.
+---@guard value is string
 local function Label(value)
     if Known(value)
         and type(value) == "string"
         and #value > 0
-        and #value <= MAX_SUBJECT_NAME_BYTES
+        and #value <= MAX.SUBJECT_NAME_BYTES
         and not value:find("[%z\1-\31\127]")
         and ValidUTF8(value) then
         return value
@@ -3368,6 +3801,8 @@ end
 ---@param value number
 ---@param name? string
 ---@param baseline? boolean
+---@param observedEvidence? table @What the detector saw; see `Observe`.
+---@param eventContext? JourneyContext @The context of the event, when it is not now.
 ---@return boolean? emitted, string? reason
 local function Emit(source, id, value, name, baseline, observedEvidence, eventContext)
     if current then
@@ -3424,7 +3859,7 @@ function journal.ReleaseGuildJoin(logout)
     end
 
     local name = Read(GetGuildInfo, "player")
-    if not name and not logout and Read(GetTime) - held.at < journal.guildNameWaitSeconds then
+    if not name and not logout and Read(GetTime) - held.at --[[@as number]] < journal.guildNameWaitSeconds then -- `GetTime` reads.
         return
     end
 
@@ -3434,6 +3869,7 @@ function journal.ReleaseGuildJoin(logout)
 end
 
 -- Both callback orders converge on the original confirmed death occurrence.
+---@param row? JourneyEvidenceDeath
 function journal.AttributedDeath(row)
     local observer = evidence.observer
     local occurred = observer and row and observer.deathContexts[row.deathId]
@@ -3449,8 +3885,10 @@ function journal.AttributedDeath(row)
     end
 end
 
+---@param row? JourneyEvidenceDeath
 function journal.FatalFall(row)
-    local occurred = row and evidence.observer.deathContexts[row.deathId]
+    -- Only an observer reports a fall.
+    local occurred = row and evidence.observer --[[@as JourneyEvidenceObserver]].deathContexts[row.deathId]
     if occurred then
         current:Observe("fatal_fall", 0, 0, occurred.context, false, nil, nil,
             { deathId = row.deathId, deathConfirmed = true, attribution = "falling", captureEligible = false },
@@ -3458,6 +3896,8 @@ function journal.FatalFall(row)
     end
 end
 
+---@param questID number
+---@param context JourneyContext
 function journal.ObserveQuestTurnIn(questID, context)
     local reward = Read(ns.JourneyChosenQuestReward, questID, context.occurredAt)
     current:Observe("quest_completed", questID, 0, context, false, nil, nil,
@@ -3465,6 +3905,7 @@ function journal.ObserveQuestTurnIn(questID, context)
 end
 
 -- Retain attribution on its existing observer owner; a later callback cannot adopt a new lifetime.
+---@return JourneyEvidenceBinding? binding
 function journal.SourceBinding()
     if not current or not current.historyOrigin then return nil end
     local config, source = ns.CLIENT_CONFIG, current.saved.source
@@ -3478,6 +3919,8 @@ function journal.SourceBinding()
             and current.state.ownerEpoch == config.journeySourceOwnerEpoch and Read(UnitGUID, "player") == current.guid }
 end
 
+---@param context JourneyContext
+---@return JourneyEvidenceSource? source @What a later fact of this moment is attributed to. Semantic journals only.
 function journal.CaptureSource(context)
     if not current or not current.semantic then return nil end
     local source = current.saved.source
@@ -3488,6 +3931,12 @@ function journal.CaptureSource(context)
         worldOwner = evidence.observer, worldSequence = evidence.observer and evidence.observer.worldSequence }
 end
 
+---@param source? JourneyEvidenceSource @From `CaptureSource`. Without one the fact is of now.
+---@param name string
+---@param id number
+---@param value number
+---@param row? table @What the detector saw; see `Observe`.
+---@return boolean? emitted, string? reason
 function journal.ObserveSource(source, name, id, value, row)
     if not source then return Emit(name, id, value, nil, false, row) end
     if not current or source.guid ~= current.guid then return false end
@@ -3501,7 +3950,8 @@ function journal.ObserveSource(source, name, id, value, row)
         and config.journeySourceInstallId == source.installId and current.state.ownerEpoch == source.ownerEpoch
         and config.journeySourceOwnerEpoch == source.ownerEpoch
         and not loadingScreen and inWorld and source.worldReadyAt == worldReadyAt and source.worldCycle == journal.activationWorldCycle
-        and source.worldOwner == evidence.observer and source.worldSequence == evidence.observer.worldSequence
+        -- A source is only captured for a semantic journal, which has an observer.
+        and source.worldOwner == evidence.observer and source.worldSequence == evidence.observer --[[@as JourneyEvidenceObserver]].worldSequence
         and Read(UnitGUID, "player") == source.guid
     return current:Observe(name, id, value, source.context, false, source.scopeId, nil, row,
         sameSource and source.historyOrigin or nil)
@@ -3520,7 +3970,7 @@ end
 ---@param id number
 ---@return string?
 local function SpellName(id)
-    return (Read(C_Spell and C_Spell.GetSpellName or GetSpellInfo, id))
+    return (Read(C_Spell.GetSpellName, id))
 end
 
 ---@param guid any
@@ -3556,7 +4006,7 @@ local function Membership(baseline)
     journal.ObserveTaxi(baseline)
     for _, row in ipairs({ { "group_joined", IsInGroup }, { "guild_joined", IsInGuild } }) do
         local source, active = row[1], Read(row[2])
-        local groupCategory
+        local groupCategory ---@type number?
         if source == "group_joined" and type(LE_PARTY_CATEGORY_INSTANCE) == "number" then
             local instanceGroup = Read(IsInGroup, LE_PARTY_CATEGORY_INSTANCE)
             if instanceGroup == true and active ~= true then
@@ -3567,7 +4017,7 @@ local function Membership(baseline)
         if type(active) == "boolean" then
             if source == "group_joined" and (baseline or inWorld and not loadingScreen) then
                 local previousGroup = evidence.groupMembership
-                local group = { active = active }
+                local group = { active = active } ---@type JourneyGroupMembership
                 if active then
                     local raid = Read(IsInRaid, groupCategory)
                     if type(raid) == "boolean" then group.kind = raid and "raid" or "party" end
@@ -3575,7 +4025,7 @@ local function Membership(baseline)
                     if Number(size) and size >= 2 and size <= 40 then group.size = size end
                 end
                 if previousGroup and previousGroup.active ~= active and not baseline then
-                    local row, details = {}, active and group or previousGroup
+                    local row, details = {}, active and group or previousGroup ---@type table<string, string|number>, JourneyGroupMembership
                     if details.kind then row.groupKind = details.kind end
                     if details.size then row.memberCount = details.size end
                     if not active then
@@ -3596,7 +4046,7 @@ local function Membership(baseline)
                 journal.ReleaseGuildJoin(true)
                 evidence.heldGuildJoin = { context = Context(), at = Read(GetTime) }
                 -- The roster reply is what fills GetGuildInfo after a join.
-                Read(C_GuildInfo and C_GuildInfo.GuildRoster or GuildRoster)
+                Read(C_GuildInfo.GuildRoster)
                 journal.ReleaseGuildJoin()
             elseif active and (baseline or previous == nil or previous == false) then
                 Emit(source, 0, 0, nil, baseline or previous == nil)
@@ -3621,19 +4071,22 @@ function journal.ObserveTaxi(baseline)
     end
 end
 
+---@class JourneySkillLineInfo : JourneyProgressSkillLine @What a skill line read says, with the line's name.
+---@field public name? string
+
 -- Retail lists only learned professions, keyed here by their base skill line; any other line is unlearned.
----@return (fun(id: number): table?)? reader
+---@return (fun(id: number): JourneySkillLineInfo?)? reader
 local function RetailProfessions()
     if type(GetProfessions) ~= "function" or type(GetProfessionInfo) ~= "function" then
         return
     end
 
-    local ok, a, b, c, d, e, f = pcall(GetProfessions)
+    local ok, a, b, c, d, e, f = pcall(GetProfessions) ---@type boolean, number?, number?, number?, number?, number?, number?
     if not ok then
         return
     end
 
-    local professions = {}
+    local professions = {} ---@type table<number, JourneySkillLineInfo>
     for _, index in ipairs({ a or false, b or false, c or false, d or false, e or false, f or false }) do
         if index ~= false then
             local name, _, rank, _, _, _, line = Read(GetProfessionInfo, index)
@@ -3658,7 +4111,7 @@ local function Skills(baseline)
 
     -- Other games read skill lines by ID; a client without that API reports no skills, since an index scan cannot
     -- tell a collapsed header from an unlearned skill.
-    local api
+    local api ---@type (fun(id: number): JourneySkillLineInfo?)?
     if current.catalog.game == "wowretail" then
         api = RetailProfessions()
     else
@@ -3669,7 +4122,7 @@ local function Skills(baseline)
         return
     end
 
-    local ranks, names = {}, {}
+    local ranks, names = {}, {} ---@type table<number, number>, table<number, string>
     ---@param id number
     ---@return boolean known
     local function Rank(id)
@@ -3693,7 +4146,7 @@ local function Skills(baseline)
         return true
     end
 
-    local skills, aliases, unknown = {}, {}, {}
+    local skills, aliases, unknown = {}, {}, {} ---@type table<number, number>, table<number, number>, table<number, true>
     for _, rule in ipairs(current.catalog.rules) do
         if rule.source == "skill_changed" then
             for _, id in ipairs(rule.subjectIds or {}) do
@@ -3745,7 +4198,7 @@ local function Reputation(baseline)
 
     evidence.reputation = evidence.reputation or {}
     for _, id in ipairs(rule.subjectIds or {}) do
-        local reaction, name
+        local reaction, name ---@type number?, string?
         if C_Reputation and type(C_Reputation.GetFactionDataByID) == "function" then
             local info = Read(C_Reputation.GetFactionDataByID, id)
             if type(info) == "table" and Number(info.reaction) then
@@ -3774,7 +4227,7 @@ local function Campfire(baseline)
 
     evidence.auras = evidence.auras or {}
     for _, id in ipairs(rule.subjectIds or {}) do
-        local active
+        local active ---@type boolean?
         if C_UnitAuras and type(C_UnitAuras.GetPlayerAuraBySpellID) == "function" then
             local ok, aura = pcall(C_UnitAuras.GetPlayerAuraBySpellID, id)
             if ok and Known(aura) then
@@ -3803,7 +4256,7 @@ local function PvPRank(baseline)
     end
 
     if rank >= FIRST_PVP_RANK and (baseline or evidence.pvpRank == nil or rank > evidence.pvpRank) then
-        Emit("pvp_rank", rank, 0, Read(GetPVPRankInfo, rank, "player"), baseline or evidence.pvpRank == nil)
+        Emit("pvp_rank", rank, 0, Read(GetPVPRankInfo, rank), baseline or evidence.pvpRank == nil)
     end
 
     evidence.pvpRank = rank
@@ -3846,13 +4299,14 @@ local function Enemy()
     end
 end
 
+---@param completedWinner? number @The winning faction from the completion event, when it gave one.
 local function Battleground(completedWinner)
     local battleground, kind, _, _, _, _, _, id = Read(GetInstanceInfo)
     if kind ~= "pvp" then
         evidence.battlegroundWon = nil
         return
     end
-    local winner
+    local winner ---@type number?
     if Known(completedWinner) and (completedWinner == 0 or completedWinner == 1) then
         winner = completedWinner
     end
@@ -3902,7 +4356,7 @@ local function TaxiNodes(baseline)
     end
 
     evidence.taxi = evidence.taxi or {}
-    local snapshot, names, count = {}, {}, 0
+    local snapshot, names, count = {}, {}, 0 ---@type table<number, boolean>, table<number, string>, number
     for _ = 1, 5 do
         local nodes = Read(C_TaxiMap.GetTaxiNodesForMap, id)
         if type(nodes) ~= "table" then
@@ -3918,7 +4372,7 @@ local function TaxiNodes(baseline)
             end
 
             count = count + 1
-            if count > MAX_TAXI_NODES then
+            if count > MAX.TAXI_NODES then
                 return
             end
 
@@ -3943,17 +4397,18 @@ local function TaxiNodes(baseline)
 end
 
 -- Trait-tree games: purchased ranks per node of the active combat config. Staged changes are not committed.
+local Talents ---@type fun(baseline?: boolean) @Compares the spent talents with the last ones seen.
+do
 ---@param game string
 ---@return number? configId, table<number, number>? ranks
-local Talents
-do
 local function TraitRanks(game)
-    local traits, types = C_Traits, Enum and Enum.TraitConfigType
+    local traits = C_Traits
+    local types = Enum and Enum.TraitConfigType ---@type table<string, number?>? @`CamelotCombat` is Forever's.
     if not traits or not types then
         return
     end
 
-    local id, expected
+    local id, expected ---@type number?, number?
     if game == "wowforever" then
         local spec = C_SpecializationInfo
         id, expected = spec and Read(spec.GetCombatConfigIDForSpecGroup, (Read(spec.GetActiveSpecGroup))), types.CamelotCombat
@@ -3973,7 +4428,7 @@ local function TraitRanks(game)
         return
     end
 
-    local snapshot = {}
+    local snapshot = {} ---@type table<number, number>
     for _, tree in ipairs(info.treeIDs) do
         local nodes = Read(traits.GetTreeNodes, tree)
         if type(nodes) ~= "table" then
@@ -4018,7 +4473,7 @@ local function EraTalentRanks()
         return
     end
 
-    local snapshot = {}
+    local snapshot = {} ---@type table<number, number>
     for tab = 1, tabs do
         local count = Read(GetNumTalents, tab)
         if not Number(count) or count >= ERA_TALENT_TAB_STRIDE then
@@ -4035,7 +4490,7 @@ local function EraTalentRanks()
         end
     end
 
-    return Read(GetActiveTalentGroup) or 1, snapshot
+    return Read(C_SpecializationInfo.GetActiveSpecGroup) or 1, snapshot
 end
 
 -- Mists talents are one choice per tier; a chosen talent has one rank. The global GetTalentInfo is a deprecation shim
@@ -4046,11 +4501,11 @@ local MISTS_TALENT_TIERS, MISTS_TALENT_COLUMNS = 6, 3
 local function MistsTalentChoices()
     local spec = type(C_SpecializationInfo) == "table" and C_SpecializationInfo or nil
     local group = spec and Read(spec.GetActiveSpecGroup)
-    if not Number(group) or type(spec.GetTalentInfo) ~= "function" then
+    if not spec or not Number(group) or type(spec.GetTalentInfo) ~= "function" then
         return
     end
 
-    local snapshot = {}
+    local snapshot = {} ---@type table<number, number>
     for tier = 1, MISTS_TALENT_TIERS do
         for column = 1, MISTS_TALENT_COLUMNS do
             local info = Read(spec.GetTalentInfo, { tier = tier, column = column, groupIndex = group })
@@ -4071,7 +4526,8 @@ end
 
 ---@param baseline? boolean
 Talents = function(baseline)
-    local game, id, snapshot = current.catalog.game
+    local game = current.catalog.game
+    local id, snapshot ---@type number?, table<number, number>?
     if game == "wowera" then
         id, snapshot = EraTalentRanks()
     elseif game == "wowclassic" then
@@ -4099,13 +4555,13 @@ end
 
 end
 
----@return table<number, { id: number, name: string? }>?
+---@return table<number, JourneyStabledPet>? pets @By pet number. Nothing when the stable cannot be read.
 local function OwnedPets()
     if not C_StableInfo or type(C_StableInfo.GetActivePetList) ~= "function" or type(C_StableInfo.GetStabledPetList) ~= "function" then
         return
     end
 
-    local result = {}
+    local result = {} ---@type table<number, JourneyStabledPet>
     for _, api in ipairs({ C_StableInfo.GetActivePetList, C_StableInfo.GetStabledPetList }) do
         local pets = Read(api)
         if type(pets) ~= "table" then
@@ -4136,10 +4592,11 @@ local function StartTame(cast)
     end
 end
 
+-- Callers have checked that there is a tame attempt with a creature ID.
 function journal.EmitTame()
-    local tame = evidence.tame
+    local tame = evidence.tame --[[@as JourneyTameAttempt]]
     evidence.tame = nil
-    Emit("pet_tamed", tame.id, 0, tame.name)
+    Emit("pet_tamed", tame.id --[[@as number]], 0, tame.name)
 end
 
 local function TamedPet()
@@ -4193,28 +4650,29 @@ local function TargetEvidence(unit)
 
     local guid, classification = Read(UnitGUID, unit), Read(UnitClassification, unit)
     local id = CreatureID(guid)
-    if not id or (classification ~= "rare" and classification ~= "rareelite") then
+    if not id or not guid or (classification ~= "rare" and classification ~= "rareelite") then
         return
     end
 
-    evidence.rare = evidence.rare or {}
+    local rare = evidence.rare or {}
+    evidence.rare = rare
     local count = 0
-    for _ in pairs(evidence.rare) do
+    for _ in pairs(rare) do
         count = count + 1
     end
 
-    if count >= MAX_RARE_TARGETS and not evidence.rare[guid] then
+    if count >= MAX.RARE_TARGETS and not rare[guid] then
         return
     end
 
-    evidence.rare[guid] = Label(Read(UnitName, unit)) or false
+    rare[guid] = Label(Read(UnitName, unit)) or false
 end
 
----@param source? table
----@param row table
+---@param source? JourneyEvidenceSource
+---@param row table @A kill's evidence: `npcId`, and when they are known `npcLevel`, `playerLevel`, `classification` and `difficulty`.
 function journal.ObserveKillFacts(source, row)
     journal.ObserveSource(source, "enemy_killed", row.npcId, 0, row)
-    local levels = row.npcLevel and row.playerLevel
+    local levels = row.npcLevel and row.playerLevel ---@type number?
     if levels and (row.classification == "rare" or row.classification == "rareelite") and row.npcLevel >= row.playerLevel - RARE_LEVEL_GRACE then
         journal.ObserveSource(source, "rare_killed", row.npcId, 0, row)
     end
@@ -4247,7 +4705,7 @@ end
 function journal.EarnsKillXP()
     local level, cap = Read(UnitLevel, "player"), current.catalog.levelCap
     if Number(level) and Number(cap) and level >= cap then return false end
-    if Read(IsXPUserDisabled) == true or Read(IsPlayerAtEffectiveMaxLevel) == true then return false end
+    if Read(IsXPUserDisabled) == true or Read(ns.coreutil.IsPlayerAtEffectiveMaxLevel) == true then return false end
     return true
 end
 
@@ -4310,7 +4768,7 @@ function journal.PlayerFighting()
 end
 
 --- Returns a unit that still names this spawn.
----@param tracker table
+---@param tracker JourneyKillsTracker
 ---@param spawnGuid string
 ---@return string?
 function journal.SpawnUnit(tracker, spawnGuid)
@@ -4353,7 +4811,7 @@ function journal.OnCreatureDeath(deadGuid, credited)
     local proven = credited
     if not credited then
         local unit = journal.SpawnUnit(tracker, deadGuid)
-        credited = unit and Read(UnitIsTapDenied, unit) == false and Read(UnitIsTapped, unit) ~= false
+        credited = unit and Read(UnitIsTapDenied, unit) == false
             and Read(UnitCanAttack, "player", unit) == true and journal.PlayerFighting()
     end
     if credited then
@@ -4426,7 +4884,7 @@ local function Kill(attacker, victim)
     Emit("enemy_killed", id, 0, name)
     if rare ~= nil then
         Emit("rare_killed", id, 0, name)
-        evidence.rare[victim] = nil
+        evidence.rare --[[@as table<string, string|false>]][victim] = nil -- `rare` was read from it.
     end
 end
 
@@ -4450,7 +4908,7 @@ local function GatherLoot()
     end
 
     local count = Read(GetNumLootItems)
-    if not Number(count) or count > MAX_GATHER_LOOT_SLOTS then
+    if not Number(count) or count > MAX.GATHER_LOOT_SLOTS then
         return
     end
 
@@ -4472,7 +4930,7 @@ end
 local function GatheredItem(id)
     local gather, now = evidence.gather, Read(GetTime)
     if gather and Time(now) and Time(gather.at) and now - gather.at <= OPERATION_SECONDS and gather.items[id] then
-        Emit("item_gathered", id, gather.skill, (Read(C_Item and C_Item.GetItemInfo or GetItemInfo, id)), false,
+        Emit("item_gathered", id, gather.skill, (Read(C_Item.GetItemInfo, id)), false,
             current.semantic and { professionId = gather.skill, itemId = id, materialReceived = true, lootSourceGuid = gather.source } or nil)
         gather.items[id] = nil
     end
@@ -4481,7 +4939,7 @@ end
 ---@param data any
 local function Crafted(data)
     if current.semantic then
-        if evidence.observer and type(data) == "table" and Number(data.itemID) and Number(data.quantity) and data.quantity > 0 then
+        if evidence.observer and Known(data) and type(data) == "table" and Number(data.itemID) and Number(data.quantity) and data.quantity > 0 then
             local operation = evidence.observer.craft
             local row = evidence.observer:Crafted(data.itemID)
             if row then
@@ -4493,7 +4951,7 @@ local function Crafted(data)
     end
 
     if type(data) == "table" and Number(data.itemID) and data.itemID > 0 and Number(data.quantity) and data.quantity > 0 then
-        Emit("item_crafted", data.itemID, 0, (Read(C_Item and C_Item.GetItemInfo or GetItemInfo, data.itemID)))
+        Emit("item_crafted", data.itemID, 0, (Read(C_Item.GetItemInfo, data.itemID)))
     end
 end
 
@@ -4531,23 +4989,27 @@ journal.ObserveDoll=function(logout,level)
         return
     end
     if not logout and (not inWorld or loadingScreen or dolls.Deferred()) then return end
-    local settled,written=dolls.Write(current,Context(pending),config.journeySourceInstallId,logout)
+    -- `journal.New` only makes a semantic journal with the install ID.
+    local settled,written=dolls.Write(current,Context(pending),config.journeySourceInstallId --[[@as string]],logout)
     if settled then current.dollPendingLevel=nil end
     if written then exportDirty=true end
 end
 
-local ActivationPump
+local ActivationPump ---@type fun()
 do
 local MAX_ACTIVATION_ATTEMPTS = 3
+---@param echo JourneyActivationEcho
+---@param terminal boolean @Announce that it has closed.
 local function DeliverActivation(echo, terminal)
     local config,catalog,owner=ns.CLIENT_CONFIG,ns.CLIENT_JOURNEY_CATALOG,ns.ClientBeacon
     if type(config)~="table" or config.enableClientBeacon~=true or type(owner)~="table" or type(owner.QueueMessage)~="function" or owner.Protocol~=8 then return end
-    local attempts=terminal and "closedAttempts" or "attempts"
-    local sent=terminal and "closedSent" or "sent"
-    if echo[sent] or echo[attempts]>=MAX_ACTIVATION_ATTEMPTS then return end
+    local attempts=terminal and "closedAttempts" or "attempts" ---@type string
+    local sent=terminal and "closedSent" or "sent" ---@type string
+    -- `CloseActivation` sets the closed counter before the first terminal delivery.
+    if echo[sent] or echo[attempts] --[[@as number]]>=MAX_ACTIVATION_ATTEMPTS then return end
     local at=terminal and echo.closedAt or Read(ns.FrameServerTime or GetServerTime)
     local currentActivation=ns.JourneyErasure.Current(RaiderIO_Journeys,config,catalog)
-    if not currentActivation or currentActivation.ticketId~=echo.ticketId then echo[attempts]=MAX_ACTIVATION_ATTEMPTS;return end
+    if not currentActivation or not catalog or currentActivation.ticketId~=echo.ticketId then echo[attempts]=MAX_ACTIVATION_ATTEMPTS;return end
     local collecting=not terminal and current~=nil and current.semantic==true and current.guid==echo.guid
         and current.scopeId==currentActivation.scopeId and current.state.ownerEpoch==currentActivation.ownerEpoch
         and type(current.saved.source)=="table" and current.saved.source.installId==currentActivation.installId
@@ -4557,11 +5019,10 @@ local function DeliverActivation(echo, terminal)
         observationEpoch=current and current.historyOrigin and current.saved.source.epoch or nil})
     if not packet then return end
     local body=JSON(packet)
-    if #body>MAX_ENVELOPE_BYTES then journal.error="Journey activation envelope exceeds transport budget";return end
-    echo[attempts]=echo[attempts]+1
+    if #body>MAX.ENVELOPE_BYTES then journal.error="Journey activation envelope exceeds transport budget";return end
+    echo[attempts]=echo[attempts] --[[@as number]]+1
     local key="activation:"..echo.ticketId..":"..echo.nonce..":"..IdentityNumber(echo.worldCycle)..(terminal and ":closed" or ":ready")..(not terminal and echo.resends and ":"..echo.resends or "")
-    local ok,accepted=pcall(owner.QueueMessage,owner,JOURNEY_MESSAGE_KIND,body,key,true,nil,true)
-    if ok and accepted==true then echo[sent]=true end
+    if owner:QueueMessage(JOURNEY_MESSAGE_KIND,body,key,true,nil,true)==true then echo[sent]=true end
 end
 -- A lost frame has no other retry, and the desktop refuses compact moments until this proof lands. Repeats are harmless.
 journal.ResendActivation=function()
@@ -4589,10 +5050,10 @@ ActivationPump = function()
     if not echo or echo.closed or echo.ticketId~=active.ticketId or echo.guid~=guid then
         if not journal.activationLoadNonce then
             local precise=Read(GetTimePreciseSec)
-            if type(precise)~="number" or precise<0 or precise*1000>MAX_SAFE_JOURNEY_NUMBER or precise~=precise then return end
-            journal.activationLoadNonce=string.format("%.0f-%.0f-%d-%d",at,math.floor(precise*1000),math.random(1,1000000000),math.random(1,1000000000))
+            if type(precise)~="number" or precise<0 or precise*1000>MAX.SAFE_JOURNEY_NUMBER or precise~=precise then return end
+            journal.activationLoadNonce=format("%.0f-%.0f-%d-%d",at,floor(precise*1000),random(1,1000000000),random(1,1000000000))
         end
-        if (journal.activationWorldCycle or 0)>=MAX_SAFE_JOURNEY_NUMBER then journal.error="Journey activation world sequence exhausted";return end
+        if (journal.activationWorldCycle or 0)>=MAX.SAFE_JOURNEY_NUMBER then journal.error="Journey activation world sequence exhausted";return end
         journal.activationWorldCycle=(journal.activationWorldCycle or 0)+1
         echo={ticketId=active.ticketId,guid=guid,at=at,attempts=0,nonce=journal.activationLoadNonce,worldCycle=journal.activationWorldCycle}
         journal.activationEcho=echo
@@ -4600,9 +5061,9 @@ ActivationPump = function()
     DeliverActivation(echo,false)
 end
 
----@param baseline? boolean
 end
 
+---@param baseline? boolean
 local function Snapshot(baseline)
     Membership(baseline)
     Skills(baseline)
@@ -4611,10 +5072,11 @@ local function Snapshot(baseline)
     PvPRank(baseline)
     TaxiNodes(baseline)
     Talents(baseline)
-    evidence.kills = Read(GetPVPLifetimeStats)
+    local kills = Read(GetPVPLifetimeStats)
+    evidence.kills = Number(kills) and kills or nil
 end
 
-local exportedSaved, exportedIssue
+local exportedSaved, exportedIssue ---@type JourneySavedVariables?, string?
 
 local function Export()
     -- Rebuilding the export can take milliseconds. It only reaches disk at logout, so a fight never pays for it.
@@ -4666,9 +5128,15 @@ local function ObservationUpdate(cause, announcedLevel, elapsed)
     end
 end
 
--- Retail's global is a deprecation shim that can be absent.
-function journal.ReadSpellKnown(id)
-    return Read(IsSpellKnown or C_SpellBook and C_SpellBook.IsSpellKnown, id)
+-- A block of its own, because the file is at Lua's limit of 200 locals.
+do
+    -- The two are different functions: on era the old global leaves out the lower ranks a higher rank has replaced,
+    -- which the spell book one counts as known.
+    local IsSpellKnown = ns.coreutil.GetGlobal("function", "IsSpellKnown", "C_SpellBook.IsSpellKnown") ---@type fun(id: number, isPet?: boolean): boolean
+
+    function journal.ReadSpellKnown(id)
+        return Read(IsSpellKnown, id)
+    end
 end
 
 ---@param baseline? boolean
@@ -4746,7 +5214,8 @@ function journal.ObserveClassCast(spellId, name, context)
     local now = Read(GetTime)
     if shield then
         evidence.bubbleAt = Time(now) and now or nil
-    elseif not Time(now) or now - evidence.bubbleAt > journal.bubbleHearthSeconds
+    -- Without a shield spell there is a bubble time, or the function returned above.
+    elseif not Time(now) or now - evidence.bubbleAt --[[@as number]] > journal.bubbleHearthSeconds
         or Emit("bubble_hearth", spellId, 0, name, false, nil, context) then
         evidence.bubbleAt = nil
     end
@@ -4756,6 +5225,7 @@ end
 function journal.InvalidateRoamingThreat()
     if current then current.roamingThreatInvalidated = true end
 end
+---@return boolean
 function journal.RoamingThreatSupported()
     local config = ns.CLIENT_CONFIG
     if not current or current.roamingThreatInvalidated or type(config) ~= "table" or config.roamingThreatProtocol ~= 1
@@ -4766,6 +5236,9 @@ function journal.RoamingThreatSupported()
     return episode ~= nil and episode.schemaVersion == 2 and episode.capability == "journey-memory-v2"
         and episode.catalogRevision == current.catalog.revision
 end
+---@param context table @Untrusted.
+---@return boolean @`true` for a context of this session's applied policy, build and transport.
+---@guard context is JourneyRoamingThreatContext
 function journal.RoamingThreatMatches(context)
     if not journal.RoamingThreatSupported() or inWorld ~= true or loadingScreen ~= false or not memoryPolicyStatus
         or memoryPolicyStatus.roamingThreatProtocol ~= 1 or type(context) ~= "table" then return false end
@@ -4775,6 +5248,8 @@ function journal.RoamingThreatMatches(context)
     return context.clientBuild == EncounterBuild() and context.marker == ns.CLIENT_CONFIG.beaconConfigMarker
         and context.transport == journal.TransportOwner(current)
 end
+---@param previous? JourneyRoamingThreatContext @The context of the run so far.
+---@return JourneyRoamingThreatContext? context @`previous` while it still holds, or a new one for a new run.
 function journal.RoamingThreatContext(previous)
     if previous and journal.RoamingThreatMatches(previous) then return previous end
     if previous and memoryPolicyStatus and previous.sessionId == memoryPolicyStatus.sessionId then return nil end
@@ -4782,44 +5257,50 @@ function journal.RoamingThreatContext(previous)
     local episode = journal.BeginMemoryEpisode("roamingThreat")
     if not episode or episode.policyVersion ~= memoryPolicyStatus.policyVersion
         or episode.catalogRevision ~= memoryPolicyStatus.catalogRevision then return nil end
-    local context = { marker = ns.CLIENT_CONFIG.beaconConfigMarker, transport = journal.TransportOwner(current), criteria = episode.criteria.roamingThreat }
+    -- The loop completes it, and `RoamingThreatMatches` then checks that it is a context.
+    local context = { marker = ns.CLIENT_CONFIG.beaconConfigMarker, transport = journal.TransportOwner(current), criteria = episode.criteria.roamingThreat } ---@type table<string, string|number|boolean|table|nil>
     for _, key in ipairs({ "scopeId", "guid", "sessionId", "policyVersion", "catalogRevision", "clientBuild" }) do context[key] = memoryPolicyStatus[key] end
     return journal.RoamingThreatMatches(context) and context or nil
 end
+---@param context JourneyRoamingThreatContext
+---@param packet JourneyRoamingThreatPacket
+---@return boolean sent
 function journal.EmitRoamingThreat(context, packet)
     if not journal.RoamingThreatMatches(context) then return false end
     local body = Envelope(packet, "roamingThreat")
     if not body then return false end
-    local ok, accepted = pcall(context.transport.QueueMessage, context.transport, JOURNEY_MESSAGE_KIND, body,
+    local accepted = context.transport:QueueMessage(JOURNEY_MESSAGE_KIND, body,
         packet.scopeId .. ":roaming:" .. packet.observationId, true)
-    if not ok or accepted ~= true then current.memoryEpisodeIssue = "Roaming threat observation transport unavailable"; return false end
+    if accepted ~= true then current.memoryEpisodeIssue = "Roaming threat observation transport unavailable"; return false end
     return true
 end
 
-local CANONICAL_INSTANCE_PROTOCOL, CANONICAL_INSTANCE_MAX_COUNTER = 1, 0xffffffff
-local CANONICAL_INSTANCE_PRODUCER = "native-canonical-instance-1"
-local CANONICAL_INSTANCE_EVENTS = { "PLAYER_LOGIN", "PLAYER_LOGOUT", "PLAYER_ENTERING_WORLD", "PLAYER_LEAVING_WORLD",
-    "LOADING_SCREEN_ENABLED", "LOADING_SCREEN_DISABLED" }
+local CANONICAL_INSTANCE = {
+    PROTOCOL = 1, MAX_COUNTER = 0xffffffff, PRODUCER = "native-canonical-instance-1",
+    EVENTS = { "PLAYER_LOGIN", "PLAYER_LOGOUT", "PLAYER_ENTERING_WORLD", "PLAYER_LEAVING_WORLD",
+        "LOADING_SCREEN_ENABLED", "LOADING_SCREEN_DISABLED" },
+}
+---@return number? protocol @The protocol, when this session can report canonical instance entries.
 function journal.CanonicalInstanceProtocol()
     local config, policy = ns.CLIENT_CONFIG, ns.JourneyMemoryPolicy
-    if not current or not frame or type(config) ~= "table" or config.canonicalInstanceProtocol ~= CANONICAL_INSTANCE_PROTOCOL
+    if not current or type(config) ~= "table" or config.canonicalInstanceProtocol ~= CANONICAL_INSTANCE.PROTOCOL
         or config.enableJourneyMetadata ~= true or config.enableJourneys ~= true or config.enableClientBeacon ~= true
         or type(config.journeyMetadataScope) ~= "table" or config.journeyMetadataScope.id ~= current.scopeId
-        or type(GetInstanceInfo) ~= "function" or type(GetTimePreciseSec) ~= "function" or not EncounterBuild()
-        or type(frame.IsEventRegistered) ~= "function" or type(policy) ~= "table" or type(policy.BeginEpisode) ~= "function"
+        or not EncounterBuild()
         or not canonicalCallbacksReady or not journal.TransportOwner(current) then return nil end
-    for _, event in ipairs(CANONICAL_INSTANCE_EVENTS) do
+    for _, event in ipairs(CANONICAL_INSTANCE.EVENTS) do
         if Read(frame.IsEventRegistered, frame, event) ~= true then return nil end
     end
     local applied = policy.BeginEpisode("canonicalInstance", true)
     if not applied or not (applied.schemaVersion == 1 and applied.capability == "journey-memory-v1"
         or applied.schemaVersion == 2 and applied.capability == "journey-memory-v2") then return nil end
     -- A changed desired offer does not become applied until the normal journal refresh publishes its status.
-    if memoryPolicyStatus and memoryPolicyStatus.canonicalInstanceProtocol ~= CANONICAL_INSTANCE_PROTOCOL then return nil end
-    return CANONICAL_INSTANCE_PROTOCOL
+    if memoryPolicyStatus and memoryPolicyStatus.canonicalInstanceProtocol ~= CANONICAL_INSTANCE.PROTOCOL then return nil end
+    return CANONICAL_INSTANCE.PROTOCOL
 end
+---@return JourneyCanonicalInstanceContext?
 local function CanonicalContext()
-    if journal.CanonicalInstanceProtocol() ~= CANONICAL_INSTANCE_PROTOCOL or not memoryPolicyStatus
+    if journal.CanonicalInstanceProtocol() ~= CANONICAL_INSTANCE.PROTOCOL or not memoryPolicyStatus
         or Read(UnitGUID, "player") ~= current.guid then return nil end
     local applied = journal.BeginMemoryEpisode("canonicalInstance")
     if not applied or applied.schemaVersion ~= memoryPolicyStatus.schemaVersion or applied.capability ~= memoryPolicyStatus.capability
@@ -4827,14 +5308,19 @@ local function CanonicalContext()
         or applied.catalogRevision ~= current.catalog.revision then return nil end
     return { scopeId = current.scopeId, guid = current.guid, sessionId = memoryPolicyStatus.sessionId,
         policyVersion = applied.policyVersion, catalogRevision = applied.catalogRevision, clientBuild = EncounterBuild(),
-        criteria = applied.criteria.canonicalInstance, schemaVersion = applied.schemaVersion, capability = applied.capability,
-        marker = ns.CLIENT_CONFIG.beaconConfigMarker, transport = journal.TransportOwner(current) }
+        -- The policy has checked the section's own fields.
+        criteria = applied.criteria.canonicalInstance --[[@as JourneyCanonicalInstanceCriteria]], schemaVersion = applied.schemaVersion, capability = applied.capability,
+        -- `CanonicalInstanceProtocol` has checked that there is a transport.
+        marker = ns.CLIENT_CONFIG.beaconConfigMarker, transport = journal.TransportOwner(current) --[[@as ClientBeaconModule]] }
 end
+---@return number? milliseconds
 local function CanonicalClock()
     local precise = Read(GetTimePreciseSec)
     if not EncounterFiniteNumber(precise) or precise * 1000 > 9007199254740991 then return nil end
-    return math.floor(precise * 1000)
+    return floor(precise * 1000)
 end
+---@param context JourneyCanonicalInstanceContext
+---@return boolean
 local function CanonicalMatches(context)
     local actual = CanonicalContext()
     if not actual then return false end
@@ -4844,6 +5330,7 @@ local function CanonicalMatches(context)
     end
     return true
 end
+---@param event string
 local function CanonicalLoading(event)
     local pending = canonicalOutside
     if not pending then return end
@@ -4862,6 +5349,8 @@ local function CanonicalLoading(event)
         else canonicalOutside = nil end
     end
 end
+---@param snapshot JourneyCanonicalInstanceSnapshot
+---@param legacyRecord? JourneyRecord
 local function CanonicalInstance(snapshot, legacyRecord)
     local context = CanonicalContext()
     if not context then canonicalOutside = nil; return end
@@ -4872,7 +5361,7 @@ local function CanonicalInstance(snapshot, legacyRecord)
         canonicalOutside.lastObservedMonotonic = now
     end
     if snapshot.instanceType == "none" then
-        if canonicalCounter >= CANONICAL_INSTANCE_MAX_COUNTER then canonicalOutside = nil; return end
+        if canonicalCounter >= CANONICAL_INSTANCE.MAX_COUNTER then canonicalOutside = nil; return end
         canonicalCounter = canonicalCounter + 1
         local id = context.sessionId .. ":instance:" .. canonicalCounter
         if not EncounterOpaque(id) then canonicalOutside = nil; return end
@@ -4889,8 +5378,9 @@ local function CanonicalInstance(snapshot, legacyRecord)
     end
     if not selected then return end
     pending.observations[4] = { sequence = 4, kind = "inside", monotonicMs = now, instance = snapshot }
-    local packet = { protocol = CANONICAL_INSTANCE_PROTOCOL, capability = "journey-canonical-instance-v1",
-        producerRevision = CANONICAL_INSTANCE_PRODUCER, entryId = pending.id, observations = pending.observations, legacyFact = JSON_NULL }
+    ---@type table<string, string|number|table> @The loop adds the context's six fields.
+    local packet = { protocol = CANONICAL_INSTANCE.PROTOCOL, capability = "journey-canonical-instance-v1",
+        producerRevision = CANONICAL_INSTANCE.PRODUCER, entryId = pending.id, observations = pending.observations, legacyFact = JSON_NULL }
     for _, key in ipairs({ "scopeId", "guid", "sessionId", "policyVersion", "catalogRevision", "clientBuild" }) do
         packet[key] = pending.context[key]
     end
@@ -4899,9 +5389,9 @@ local function CanonicalInstance(snapshot, legacyRecord)
     end
     local body = Envelope(packet, "canonicalInstanceEntry")
     if not body then current.memoryEpisodeIssue = "Canonical instance entry exceeds journal carrier"; return end
-    local ok, accepted = pcall(pending.context.transport.QueueMessage, pending.context.transport, JOURNEY_MESSAGE_KIND, body,
+    local accepted = pending.context.transport:QueueMessage(JOURNEY_MESSAGE_KIND, body,
         packet.scopeId .. ":canonical-instance:" .. packet.entryId, true)
-    if not ok or accepted ~= true then current.memoryEpisodeIssue = "Canonical instance entry transport unavailable" end
+    if accepted ~= true then current.memoryEpisodeIssue = "Canonical instance entry transport unavailable" end
 end
 
 local function Instance()
@@ -4918,7 +5408,7 @@ local function Instance()
     -- An instance switch is not an observed outside-to-inside arrival.
     local outside = lastInstance == "none"
     lastInstance = kind
-    local legacyRecord
+    local legacyRecord ---@type JourneyRecord?
     if outside and id > 0 then
         if kind == "party" then
             local _, _, created = current:Observe("instance_entered", id, 1, Context())
@@ -4929,15 +5419,24 @@ local function Instance()
         end
     end
     if (kind == "none" or kind == "party" or kind == "raid") and Number(difficulty) and Number(size)
-        and id <= CANONICAL_INSTANCE_MAX_COUNTER and difficulty <= CANONICAL_INSTANCE_MAX_COUNTER
-        and size <= CANONICAL_INSTANCE_MAX_COUNTER and (kind == "none" or id > 0 and size > 0) then
+        and id <= CANONICAL_INSTANCE.MAX_COUNTER and difficulty <= CANONICAL_INSTANCE.MAX_COUNTER
+        and size <= CANONICAL_INSTANCE.MAX_COUNTER and (kind == "none" or id > 0 and size > 0) then
         CanonicalInstance({ instanceType = kind, instanceMapId = id, difficultyId = difficulty, maxPlayers = size }, legacyRecord)
     else canonicalOutside = nil end
 
 end
 
 -- Observe acceptance after the native call; never replace or invoke protected behavior.
-local resurrectionOffer, recoveryHooksReady, lastGhost
+---@class JourneyResurrectionOffer @A resurrection another player offered.
+---@field public name string
+---@field public at number
+---@field public guid? string
+---@field public accepted? boolean
+---@field public acceptedAt? number
+---@field public revivedContext? JourneyContext
+---@field public revivedHistoryOrigin? JourneyHistoryOrigin
+
+local resurrectionOffer, recoveryHooksReady, lastGhost ---@type JourneyResurrectionOffer?, boolean?, boolean?
 
 local function ClearResurrectionOffer()
     resurrectionOffer = nil
@@ -4994,6 +5493,7 @@ local function ResurrectRequest(name)
     end
 end
 
+---@param eventContext? JourneyContext
 local function Recovery(eventContext)
     if not current then
         return
@@ -5054,10 +5554,12 @@ local function Recovery(eventContext)
         end
         local context = offer.revivedContext
         context.resurrectionOfferedAt, context.resurrectorGuid = offer.at, offer.guid
-        local row = current.semantic and { captureEligible = false, revived = true, offeredAt = offer.at, acceptedAt = offer.acceptedAt } or nil
+        local row = current.semantic and { captureEligible = false, revived = true, offeredAt = offer.at, acceptedAt = offer.acceptedAt } or nil ---@type table<string, string|number|boolean|nil>?
         local spell = evidence.observer and evidence.observer.resurrection
-        if row and spell and spell.resurrectorGuid == offer.guid and Number(spell.at)
+        if row and spell and spell.resurrectorGuid == offer.guid and Number(spell.at) and Number(at)
             and spell.at >= offer.at - 1 and at >= spell.at and at - spell.at <= OPERATION_SECONDS then
+            ---@param key string
+            ---@param value string|number|boolean
             for key, value in pairs(spell) do
                 if key ~= "at" and key ~= "resurrectorGuid" then
                     row[key] = value
@@ -5086,13 +5588,6 @@ local function Recovery(eventContext)
 end
 
 local function InstallRecoveryHooks()
-    if type(hooksecurefunc) ~= "function"
-        or type(AcceptResurrect) ~= "function"
-        or type(DeclineResurrect) ~= "function"
-        or type(TimeoutResurrect) ~= "function" then
-        return
-    end
-
     -- These hooks run inside the player's own action, such as accepting a resurrection. An error here would
     -- stop Blizzard's popup code from closing the dialog.
     hooksecurefunc("AcceptResurrect", journal.Guard(function()
@@ -5105,14 +5600,12 @@ local function InstallRecoveryHooks()
     end))
     hooksecurefunc("DeclineResurrect", journal.Guard(ClearResurrectionOffer))
     hooksecurefunc("TimeoutResurrect", journal.Guard(ClearResurrectionOffer))
-    if type(RetrieveCorpse) == "function" then
-        hooksecurefunc("RetrieveCorpse", journal.Guard(function()
-            ClearResurrectionOffer()
-            if current and evidence.corpseRun and Read(UnitIsGhost, "player") == true then
-                evidence.corpseRun.retrievedAt = Read(GetServerTime)
-            end
-        end))
-    end
+    hooksecurefunc("RetrieveCorpse", journal.Guard(function()
+        ClearResurrectionOffer()
+        if current and evidence.corpseRun and Read(UnitIsGhost, "player") == true then
+            evidence.corpseRun.retrievedAt = Read(GetServerTime)
+        end
+    end))
 
     if C_PlayerInteractionManager and type(C_PlayerInteractionManager.ConfirmationInteraction) == "function" then
         hooksecurefunc(C_PlayerInteractionManager, "ConfirmationInteraction", journal.Guard(function(kind)
@@ -5127,7 +5620,7 @@ local function InstallRecoveryHooks()
 end
 
 local function InstallSelfResurrectionHook()
-    if journal.selfResurrectionHookReady or type(hooksecurefunc) ~= "function"
+    if journal.selfResurrectionHookReady
         or not C_DeathInfo or type(C_DeathInfo.UseSelfResurrectOption) ~= "function" then
         return
     end
@@ -5143,7 +5636,7 @@ local function InstallSelfResurrectionHook()
 end
 
 function journal.InstallGroupLeaveHook()
-    if journal.groupLeaveHookReady or type(hooksecurefunc) ~= "function" then return end
+    if journal.groupLeaveHookReady then return end
     local Leaving = journal.Guard(function()
         local at = Read(GetTimePreciseSec)
         if current and evidence.groupMembership and evidence.groupMembership.active and Time(at) then
@@ -5161,7 +5654,7 @@ function journal.InstallGroupLeaveHook()
 end
 
 local function InstallSummonHook()
-    if journal.summonHookReady or type(hooksecurefunc) ~= "function"
+    if journal.summonHookReady
         or not current or not current.semantic or not evidence.observer or not evidence.observer:Enabled("summonAcceptance") then
         return
     end
@@ -5175,17 +5668,13 @@ local function InstallSummonHook()
         end
     end)
 
-    if C_SummonInfo and type(C_SummonInfo.ConfirmSummon) == "function" then
-        hooksecurefunc(C_SummonInfo, "ConfirmSummon", SummonAccepted)
-    elseif type(ConfirmSummon) == "function" then
-        hooksecurefunc("ConfirmSummon", SummonAccepted)
-    end
+    hooksecurefunc(C_SummonInfo, "ConfirmSummon", SummonAccepted)
 
     journal.summonHookReady = true
 end
 
 -- A stable outdoor destination confirms contested territory after map/PvP APIs settle.
-local pendingZone
+local pendingZone ---@type JourneyContext?
 
 local function ConfirmZone()
     local context = pendingZone
@@ -5195,14 +5684,15 @@ local function ConfirmZone()
     end
 
     -- Every game returns pvpType, isSubZonePvP; Retail returns nothing where no PvP type applies.
-    local pvpType, subZone = Read(C_PvP and C_PvP.GetZonePVPInfo or GetZonePVPInfo)
+    local pvpType, subZone = Read(C_PvP.GetZonePVPInfo)
     local contested = false
     if Read(IsInInstance) == false and pvpType == "contested" and subZone == false then
         contested = true
     end
 
     -- One arrival fact carries the special territory context.
-    current:Observe("area_entered", context.zoneId, 0, context, false, nil, Label(context.zoneName),
+    -- A zone only waits here with its ID.
+    current:Observe("area_entered", context.zoneId --[[@as number]], 0, context, false, nil, Label(context.zoneName),
         contested and { contested = true } or nil)
     if current.observationMilestoneAccepted then
         ObservationUpdate("milestone")
@@ -5262,7 +5752,7 @@ local function FinishItem(id)
         return
     end
 
-    local _, _, quality = Read(C_Item and C_Item.GetItemInfo or GetItemInfo, id)
+    local _, _, quality = Read(C_Item.GetItemInfo, id)
     if Number(quality) and quality <= 7 then
         local row = current.semantic and evidence.observer and evidence.observer:Received(id) or nil
         local origin = pending.historyOrigin
@@ -5369,10 +5859,6 @@ local function Loot(message, actor, ownerGuid)
 end
 
 local function Refresh()
-    if not frame then
-        return
-    end
-
     cinematicSuspended, cinematicInitialized = false, true
     frame:UnregisterAllEvents()
     Listen("PLAYER_LOGIN")
@@ -5404,7 +5890,7 @@ local function Refresh()
     if ns.JourneyEvidence and ns.JourneyEvidence.RetireSources then ns.JourneyEvidence.RetireSources() end
     if evidence.observer then evidence.observer:InvalidateSources() end
 
-    current, playedTotal, playedAt, lastInstance, lastZone, sampleElapsed, measurement, inWorld = nil, nil, nil, nil, nil, 0, nil, false
+    current, playedTotal, playedAt, lastInstance, lastZone, sampleElapsed, measurement, inWorld = UNSET, nil, nil, nil, nil, 0, nil, false
     loadingScreen, resumePending, worldReadyAt, pendingCreation = true, loadingScreen == false, nil, nil
     pendingItems, evidence, pendingZone, resurrectionOffer, lastGhost = {}, {}, nil, nil, nil
     -- Erasure counts every row as scope ownership, so a corrupt row must leave before it inspects the file.
@@ -5452,9 +5938,9 @@ local function Refresh()
     -- Do not reseed the game's shared RNG. Time plus two independent draws prevents
     -- a rolled-back SavedVariables counter from reusing IDs.
     -- Uptime in milliseconds exceeds Classic clients' signed 32-bit %d range after 24.9 days.
-    local nonce = string.format("%d-%.0f-%d-%d", now, math.floor(precise * 1000), math.random(1, 1000000000), math.random(1, 1000000000))
-    local reason
-    current, reason = journal.New(catalog, RaiderIO_Journeys, guid, classId, version, scope.id, nonce)
+    local nonce = format("%d-%.0f-%d-%d", now, floor(precise * 1000), random(1, 1000000000), random(1, 1000000000))
+    local created, reason = journal.New(catalog, RaiderIO_Journeys, guid, classId, version, scope.id, nonce)
+    current = created or UNSET
     journal.error = reason
     if not current then
         return
@@ -5467,7 +5953,7 @@ local function Refresh()
     end
 
     if type(current.state.pendingLoot) ~= "table" then
-        current = nil
+        current = UNSET
         journal.error = "Invalid Journey pending loot; preserved"
         return
     end
@@ -5482,21 +5968,21 @@ local function Refresh()
             or type(pending.scopeId) ~= "string"
             or type(pending.context) ~= "table"
             or pending.historyOrigin ~= nil and not ValidHistoryOrigin(pending.historyOrigin, "event", nil, nil, pending.context.occurredAt) then
-            current = nil
+            current = UNSET
             journal.error = "Invalid Journey pending loot; preserved"
             return
         end
     end
 
     if pendingCount > 32 then
-        current = nil
+        current = UNSET
         journal.error = "Journey pending loot limit reached; preserved"
         return
     end
 
     pendingItems = current.state.pendingLoot
     if ns.JourneyGroupLoot and not ns.JourneyGroupLoot.Validate(current.state, current.guid) then
-        current = nil
+        current = UNSET
         journal.error = "Invalid Journey pending group loot; preserved"
         return
     end
@@ -5505,13 +5991,13 @@ local function Refresh()
     end
 
     if not Number(current.state.observations.questsCompleted) or not Number(current.state.observations.deaths) then
-        current = nil
+        current = UNSET
         journal.error = "Invalid Journey observed counters; preserved"
         return
     end
 
     evidence.observer = current.semantic and ns.JourneyEvidence
-        and ns.JourneyEvidence.New(catalog, guid, current.loadNonce, journal.SourceBinding()) or nil
+        and ns.JourneyEvidence.New(current.catalog, current.guid, current.loadNonce, journal.SourceBinding()) or nil
 
     if current.semantic then
         current:Observe("coverage_gap", 0, 0, Context(), false, nil, nil, { coverageGap = true, captureEligible = false, reason = "addon-load" })
@@ -5522,20 +6008,20 @@ local function Refresh()
         measurement = journal.Measurement(current)
     end
 
-    if config.canonicalInstanceProtocol == CANONICAL_INSTANCE_PROTOCOL then
-        for _, event in ipairs(CANONICAL_INSTANCE_EVENTS) do Listen(event) end
+    if config.canonicalInstanceProtocol == CANONICAL_INSTANCE.PROTOCOL then
+        for _, event in ipairs(CANONICAL_INSTANCE.EVENTS) do Listen(event) end
     end
     if ns.JourneyMemoryPolicy then
         local applied = ns.JourneyMemoryPolicy.GetStatus()
         if applied then
-            memoryPolicyStatus = applied
+            memoryPolicyStatus = applied --[[@as JourneySessionMemoryPolicyStatus]] -- Completed right below.
             exportDirty = true
             memoryPolicyStatus.scopeId, memoryPolicyStatus.guid = current.scopeId, current.guid
             memoryPolicyStatus.observedAt, memoryPolicyStatus.sessionId = now, nonce
             local body = Envelope(memoryPolicyStatus, "memoryPolicyStatus")
             local owner = journal.TransportOwner(current)
             if owner and body then
-                pcall(owner.QueueMessage, owner, JOURNEY_MESSAGE_KIND, body, current.scopeId .. ":memory-policy:" .. nonce, true)
+                owner:QueueMessage(JOURNEY_MESSAGE_KIND, body, current.scopeId .. ":memory-policy:" .. nonce, true)
             end
         end
     end
@@ -5652,7 +6138,8 @@ local function Refresh()
     Export()
 end
 
-if frame then
+-- A block of its own, because the file is at Lua's limit of 200 locals.
+do
     frame:SetScript("OnUpdate", function(_, elapsed)
         if not Known(elapsed) or type(elapsed) ~= "number" or elapsed < 0 or elapsed >= math.huge then
             return
@@ -5809,7 +6296,7 @@ if frame then
     end
 
     frame:SetScript("OnEvent", function(_, event, ...)
-        local a, b, c, d, e = ...
+        local a, b, c, d, e = ... ---@type any, any, any, any, any @An event's own payload.
         if event=="LOADING_SCREEN_ENABLED" or event=="PLAYER_LEAVING_WORLD" then
             journal.TransitionHeartbeat()
             if current then current.heartbeatGap = true end
@@ -5917,7 +6404,7 @@ if frame then
         elseif event == "PLAYER_DEAD" then
             if resurrectionOffer and resurrectionOffer.revivedContext then ClearResurrectionOffer() end
             local row = evidence.observer and evidence.observer:Death(context.occurredAt)
-            if row then
+            if row and evidence.observer then
                 evidence.observer.resurrection = nil
                 evidence.observer:SelfResurrectionOptions()
                 evidence.observer.deathContexts[row.deathId] = { context = context, historyOrigin = journal.HistoryOrigin(current, "event", context) }
@@ -5971,8 +6458,10 @@ if frame then
                 local started = evidence.observer:CraftStarted(c, b)
                 if started then
                     local source = journal.CaptureSource(context)
-                    if source and not evidence.observer.craft.castId then source.historyOrigin = nil end
-                    evidence.observer.craft.journeySource = evidence.observer:RetainSource("cast", evidence.observer.craft.castId, source)
+                    -- A cast that `CraftStarted` says has started is the observer's `craft`.
+                    local craft = evidence.observer.craft --[[@as JourneyEvidenceCraft]]
+                    if source and not craft.castId then source.historyOrigin = nil end
+                    craft.journeySource = evidence.observer:RetainSource("cast", craft.castId, source)
                 end
             end
         elseif event == "UNIT_SPELLCAST_START" and Known(a) and a == "player" and Number(c) then
@@ -6015,7 +6504,7 @@ if frame then
             journal.OnCreatureDeath(b, true)
             if evidence.observer then
                 evidence.observer:OwnKillingBlow(a, b)
-                local source
+                local source ---@type JourneyEvidenceSource?
                 if evidence.observer:Enabled("killParticipation") or evidence.observer:Enabled("pvpAttribution") then
                     source = evidence.observer:RetainSource("death", b, journal.CaptureSource(context))
                 end
@@ -6031,7 +6520,7 @@ if frame then
             local victim, target, death, creatureDied = evidence.observer:PollCombatLog()
             if resurrectionOffer and resurrectionOffer.revivedContext then Recovery() end
             if victim then
-                local source
+                local source ---@type JourneyEvidenceSource?
                 if evidence.observer:Enabled("killParticipation") or evidence.observer:Enabled("pvpAttribution") then
                     source = evidence.observer:RetainSource("death", victim, journal.CaptureSource(context))
                 end
@@ -6103,7 +6592,7 @@ if frame then
             GatherLoot()
             if evidence.observer then
                 for _, drop in ipairs(evidence.observer:OpenLoot()) do
-                    Emit("legendary_dropped", drop.itemId, drop.quality, nil, false, drop)
+                    Emit("legendary_dropped", drop.itemId, drop.quality --[[@as number]], nil, false, drop) -- `OpenLoot` returns legendary items only.
                 end
             end
         elseif event == "LOOT_CLOSED" then
@@ -6188,8 +6677,7 @@ end
 -- Reconfiguration invalidates the actual observed boundary, including an off/on consent cycle between native events.
 local canonicalCallback = Read(ns.GetModule, ns, "Callback", true)
 if canonicalCallback and ns.Safety then canonicalCallback = ns.Safety.GuardCallback(journal.SAFETY_MODULE, canonicalCallback) end
-if type(canonicalCallback) == "table" and type(canonicalCallback.RegisterEvent) == "function" then
-    local ok, accepted = pcall(canonicalCallback.RegisterEvent, canonicalCallback, function() canonicalOutside = nil end,
-        "RAIDERIO_CONFIG_READY", "RAIDERIO_SETTINGS_SAVED")
-    canonicalCallbacksReady = ok and accepted ~= false
+if canonicalCallback then
+    canonicalCallback:RegisterEvent(function() canonicalOutside = nil end, "RAIDERIO_CONFIG_READY", "RAIDERIO_SETTINGS_SAVED")
+    canonicalCallbacksReady = true
 end

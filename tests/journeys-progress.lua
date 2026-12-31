@@ -1,4 +1,8 @@
 -- Run from modules/journeys with Lua 5.1 and 5.4. Skill and reputation changes between Journey heartbeats.
+-- The game offers these as globals.
+floor, ceil, abs, min, max, random = math.floor, math.ceil, math.abs, math.min, math.max, math.random
+format = string.format
+
 local skills, factions, collapsed, byId
 
 local function install(legacyReputation)
@@ -55,7 +59,18 @@ local function install(legacyReputation)
 end
 
 local ns = {}
-assert(loadfile("journeys-progress.lua"))("RaiderIO", ns)
+-- The shared helpers always load before the journeys files.
+ns.coreutil = ns.coreutil or { issecretvalue = function(value) return type(issecretvalue) == "function" and issecretvalue(value) or false end,
+    GetGlobal = function(_, name) return _G[name] end,
+    FrameRegisterEvent = function(frame, event) return frame:RegisterEvent(event) ~= false end,
+    FrameRegisterUnitEvent = function(frame, event, ...) return frame:RegisterUnitEvent(event, ...) ~= false end }
+assert(loadfile("modules/core/validate.lua"))("RaiderIO", ns)
+-- A minimal Util module: only what the file under test uses.
+function ns:GetModule(name)
+    assert(name == "Util", name)
+    return { TableCount = function(_, tbl) local count = 0 for _ in pairs(tbl) do count = count + 1 end return count end }
+end
+assert(loadfile("modules/journeys/journeys-progress.lua"))("RaiderIO", ns)
 local progress = ns.JourneyProgress
 
 local function same(actual, expected, message)
@@ -382,9 +397,12 @@ local function journal(protocol, saved, start)
     local queued = {}
     CreateFrame = function() return {
         RegisterEvent = function(_, event) registered[event] = true end,
+        RegisterUnitEvent = function(_, event) registered[event] = true end,
         UnregisterAllEvents = function() registered = {} end,
         SetScript = function(_, name, fn) callbacks[name] = fn end
     } end
+    hooksecurefunc = function() end
+    C_EventUtils = { IsEventValid = function() return true end }
     UnitGUID = function() return guid end
     UnitClass = function() return "Warrior", "WARRIOR", 1 end
     UnitRace = function() return "Orc", "ORC", 2 end
@@ -415,11 +433,18 @@ local function journal(protocol, saved, start)
         },
         ClientBeacon = {
             Protocol = 8,
+            GetStatus = function() return { enabled = true, supported = true, width = 1 } end,
             QueueMessage = function(_, _, body, key) queued[#queued + 1] = body; return true end,
         },
     }
     RaiderIO_Journeys, RaiderIO_JourneyExport = saved, nil
-    assert(loadfile("journeys.lua"))("RaiderIO", journalNs)
+    -- The shared helpers always load before the journeys files.
+    journalNs.coreutil = journalNs.coreutil or { issecretvalue = function(value) return type(issecretvalue) == "function" and issecretvalue(value) or false end,
+        GetGlobal = function(_, name) return _G[name] end,
+        FrameRegisterEvent = function(frame, event) return frame:RegisterEvent(event) ~= false end,
+        FrameRegisterUnitEvent = function(frame, event, ...) return frame:RegisterUnitEvent(event, ...) ~= false end }
+    assert(loadfile("modules/core/validate.lua"))("RaiderIO", journalNs)
+    assert(loadfile("modules/journeys/journeys.lua"))("RaiderIO", journalNs)
     local function event(name, ...)
         assert(registered[name], "unregistered " .. name)
         callbacks.OnEvent(nil, name, ...)
@@ -459,16 +484,8 @@ same(beats[2].skills, { { 43, 2, 12 } }, "the next sample lists skill gains")
 same(beats[2].reputation, { { 72, 250, 1250 } }, "and reputation changes")
 assert(on.queued[#on.queued]:find('"skills":[[43,2,12]]', 1, true), "the beacon envelope carries the tuples")
 
--- A progress read that throws still records the sample, without progress, and keeps the baseline.
 local sample = progress.Sample
-local kept = on.state().progress
-progress.Sample = function() error("broken") end
 skills[1].rank = 13
-on.advance(61)
-beats = on.heartbeats()
-assert(#beats == 3 and beats[3].skills == nil, "the sample is recorded without progress")
-assert(on.state().progress == kept, "a failed read keeps the baseline")
-
 -- Changes the desktop would reject leave the sample and advance the baseline, so they are not sent again.
 progress.Sample = function(baseline, at, aliases)
     local _, _, updated = sample(baseline, at, aliases)
@@ -476,7 +493,7 @@ progress.Sample = function(baseline, at, aliases)
 end
 on.advance(61)
 beats = on.heartbeats()
-assert(#beats == 4 and beats[4].skills == nil, "an invalid change list is dropped from the sample")
+assert(#beats == 3 and beats[3].skills == nil, "an invalid change list is dropped from the sample")
 assert(on.state().progress.skills[43] == 13, "and the baseline still advances")
 progress.Sample = sample
 

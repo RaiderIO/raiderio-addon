@@ -7,59 +7,53 @@ local safety = type(ns) == "table" and ns.Safety or nil
 local C_Timer = safety and safety.Timers("beacon") or C_Timer
 
 local MAJOR, MINOR = "LibClientBeacon-1.0", 8 -- keep PacketTransport.lua in sync
----@class LibClientBeaconLibrary
----@field Protocol number
----@field owner? table
----@field transport? LibClientBeaconTransport
-local lib = LibStub:NewLibrary(MAJOR, MINOR) ---@class LibClientBeaconLibrary
+---@class LibClientBeacon-1.0 @The library, `LibStub("LibClientBeacon-1.0")`. `PacketTransport.lua` adds `CreatePacketTransport` and `ValidatePacketDefinition`.
+---@field public Protocol number @The legacy event protocol version.
+---@field public owner? table @Whoever acquired the transport.
+---@field public transport? LibClientBeaconTransport|LibClientBeaconPacketTransport @The acquired transport.
+---@field public packetTransportMinor? number @The minor version of the loaded `PacketTransport.lua`.
+local lib = LibStub:NewLibrary(MAJOR, MINOR)
 if not lib then
     return
 end
 
 lib.Protocol = 8
-local format = string.format
 local band, bxor, lshift, rshift = bit.band, bit.bxor, bit.lshift, bit.rshift
 local issecretvalue = issecretvalue or function()
     return false
 end
 
----@class LibClientBeaconOptions
----@field GetDefinition? fun(): table?
----@field GetMarker fun(): number
----@field GetPlacement fun(): string?
----@field IsDebugEnabled fun(): boolean
----@field Debug fun(text: string)
----@field Trace? fun(stage: string, bytes?: string, details?: table)
----@field Observe? fun(stage: string, eventType?: number, kind?: number, sessionId?: number) @Scalar sender counts only.
----@field GetEventTypeName? fun(eventType: number): string
----@field Subscribe fun(callback: function, ...: string)
----@field Unsubscribe fun(callback: function)
+---@alias LibClientBeaconAlignment "start"|"center"|"end"
 
----@class LibClientBeaconStatus
----@field nextSequence number
----@field queued number
----@field dropped number
----@field lastEmitAt? number
+---@alias LibClientBeaconStage
+---|"queued" @The transport accepted the message.
+---|"built" @The message bytes are final.
+---|"firstPass" @Every part of the message has been shown once.
+---|"completed" @Every requested pass has been shown.
+---|"rejected" @The transport dropped the message.
+---|"interrupted" @The message was cleared before it completed.
+
+---@alias LibClientBeaconTraceDetails table<string, string|number|boolean|nil>
+
+---@class LibClientBeaconOptions : LibClientBeaconPacketOptions @The owner's callbacks for `Acquire`.
+---@field public GetDefinition? fun(): LibClientBeaconDefinition? @Nothing selects the legacy sender. Anything else selects the packet transport, even when it is invalid.
+---@field public GetMarker fun(): number @The 16-bit configuration marker.
+---@field public GetPlacement fun(): string? @The legacy sender's placement, such as `"top-left"`. Defaults to `"bottom-right"`.
+---@field public IsDebugEnabled fun(): boolean
+---@field public GetEventTypeName? fun(eventType: number): string @For debug output.
+
+---@class LibClientBeaconStatus @What the legacy sender's `GetStatus` returns.
+---@field public nextSequence number @The serial of the next event.
+---@field public suspended boolean
+---@field public queued number @Events waiting.
+---@field public dropped number @Events dropped since load.
+---@field public lastEmitAt? number @`GetTime()` when the last event was shown.
 
 ---@param options LibClientBeaconOptions
 ---@return LibClientBeaconTransport transport
 local function CreateTransport(options)
 
-    ---@class LibClientBeaconTransport
-    ---@field Stream ClientBeaconStream
-    ---@field CRC16 fun(bytes: string): number
-    ---@field Encode fun(eventType: number, serial: number, uiMapID: number, character: ClientBeaconCharacter, payload: string, endAgeMs?: number, durationMs?: number): string
-    ---@field EncodeSymbol fun(streamId: number, index: number, count: number, payload: string): string
-    ---@field BuildTestBody fun(symbolMs: number): string
-    ---@field BuildMessage fun(kind: number, body: string): string
-    ---@field EncodeMessageSymbols fun(streamId: number, message: string): string[]
-    ---@field QueueEvent fun(event: ClientBeaconEvent): boolean, string?
-    ---@field Reset fun()
-    ---@field InvalidateGeometry fun(apply?: boolean)
-    ---@field GetScreenPixels fun(): number?, number?
-    ---@field GetPlacement fun(): string, string, string
-    ---@field GetStatus fun(): LibClientBeaconStatus
-    local clientbeacon = {} ---@type LibClientBeaconTransport
+    local clientbeacon = {} ---@class LibClientBeaconTransport @The legacy monochrome sender.
 
     local VERSION = 8
     local GRID_CELLS = 21
@@ -82,7 +76,7 @@ local function CreateTransport(options)
     local MAX_CHARACTER_RACE = 255
     local MAX_CHARACTER_LEVEL = 255
 
-    ---@class ClientBeaconCharacter
+    ---@class ClientBeaconCharacter @Each field is sent as 0 when it is out of range.
     ---@field public realmId number
     ---@field public playerId number
     ---@field public classId number
@@ -91,49 +85,52 @@ local function CreateTransport(options)
     ---@field public level number
 
     ---@class ClientBeaconEvent
-    ---@field public type number
+    ---@field public type number @1 to 255, except 7, which marks a stream symbol.
     ---@field public uiMapID number
     ---@field public character ClientBeaconCharacter
-    ---@field public payload string
-    ---@field public startedAt number
-    ---@field public endedAt number
+    ---@field public payload string @Exactly 23 bytes.
+    ---@field public startedAt number @`GetTime()` when the event began.
+    ---@field public endedAt number @`GetTime()` when the event ended.
 
     local frame ---@type Frame?
     local cells = {} ---@type Texture[] @Indexed by `row * GRID_CELLS + col + 1`.
     local geometryDirty = true
-    local appliedWidth, appliedHeight
-    local nextSequence = math.random(0, 255)
+    local appliedWidth, appliedHeight ---@type number?, number?
+    local nextSequence = random(0, 255)
     local lastEmitAt ---@type number?
     local queue = {} ---@type ClientBeaconEvent[]
     local busy = false
-    local activeEventType
+    local activeEventType ---@type number?
     local suspended = false
     local timerToken = 0
     local dropped = 0
 
+    ---@generic T
     ---@param ok boolean
-    ---@param ... any
-    ---@return any ...
+    ---@param ... T
+    ---@return T ... @The values, or nothing when `ok` is false.
     local function DropResultsOnError(ok, ...)
         if ok then
             return ...
         end
     end
 
-    ---@param fn? function
+    --- Calls a function that may be missing or may raise an error.
+    ---@generic A, B
+    ---@param fn? fun(...): A?, B?
     ---@param ... any
-    ---@return any ...
+    ---@return A?, B? @The results, or nothing when the function is missing or raised an error.
     local function ReadAPI(fn, ...)
         if type(fn) == "function" then
             return DropResultsOnError(pcall(fn, ...))
         end
     end
 
-    ---@param value any
+    ---@param value any @Untrusted.
     ---@param maximum number
-    ---@return number value
+    ---@return number value @The value when it is a whole number from 0 to `maximum`, otherwise 0.
     local function UnsignedInteger(value, maximum)
-        if not issecretvalue(value) and type(value) == "number" and value >= 0 and value <= maximum and value == math.floor(value) then
+        if not issecretvalue(value) and type(value) == "number" and value >= 0 and value <= maximum and value == floor(value) then
             return value
         end
 
@@ -143,13 +140,13 @@ local function CreateTransport(options)
     ---@param value number
     ---@return string bytes
     local function U16(value)
-        return string.char(math.floor(value / 256) % 256, value % 256)
+        return string.char(floor(value / 256) % 256, value % 256)
     end
 
     ---@param value number
     ---@return string bytes
     local function U32(value)
-        return U16(math.floor(value / 65536)) .. U16(value % 65536)
+        return U16(floor(value / 65536)) .. U16(value % 65536)
     end
 
     ---@param bytes string
@@ -270,9 +267,10 @@ local function CreateTransport(options)
         end
     end
 
-    local GetPlacement
+    local GetPlacement ---@type fun(): string, LibClientBeaconAlignment, LibClientBeaconAlignment
     do
         local DEFAULT_PLACEMENT = "bottom-right"
+        ---@type table<string, LibClientBeaconAlignment[]> @Horizontal, then vertical.
         local PLACEMENTS = {
             ["top-left"] = { "start", "start" },
             ["top"] = { "center", "start" },
@@ -284,7 +282,7 @@ local function CreateTransport(options)
             ["bottom-right"] = { "end", "end" },
         }
 
-        ---@return string placement, "start"|"center"|"end" horizontal, "start"|"center"|"end" vertical
+        ---@return string placement, LibClientBeaconAlignment horizontal, LibClientBeaconAlignment vertical
         function GetPlacement()
             local placement = options.GetPlacement()
             if type(placement) ~= "string" or not PLACEMENTS[placement] then
@@ -314,14 +312,14 @@ local function CreateTransport(options)
         if horizontal == "end" then
             horizontalPoint, x = "RIGHT", -INSET_PIXELS
         elseif horizontal == "center" then
-            x = math.floor((width - beaconPixels) / 2)
+            x = floor((width - beaconPixels) / 2)
         end
 
         local verticalPoint, y = "TOP", -INSET_PIXELS
         if vertical == "end" then
             verticalPoint, y = "BOTTOM", INSET_PIXELS
         elseif vertical == "center" then
-            y = -math.floor((height - beaconPixels) / 2)
+            y = -floor((height - beaconPixels) / 2)
         end
 
         frame:SetPoint(verticalPoint .. horizontalPoint, nil, verticalPoint .. horizontalPoint, x, y)
@@ -341,7 +339,7 @@ local function CreateTransport(options)
         return width == appliedWidth and height == appliedHeight
     end
 
-    local PaintData
+    local PaintData ---@type fun(bytes: string)
     do
         local DATA_ORIGIN = 1
         local DATA_COLUMNS = 20
@@ -356,7 +354,7 @@ local function CreateTransport(options)
                     white = band(bytes:byte(rshift(bitIndex, 3) + 1), lshift(1, 7 - band(bitIndex, 7))) ~= 0
                 end
 
-                local row = DATA_ORIGIN + math.floor(bitIndex / DATA_COLUMNS)
+                local row = DATA_ORIGIN + floor(bitIndex / DATA_COLUMNS)
                 local col = DATA_ORIGIN + bitIndex % DATA_COLUMNS
                 SetCellColor(cells[row * GRID_CELLS + col + 1], white)
             end
@@ -412,8 +410,8 @@ local function CreateTransport(options)
             event.uiMapID,
             event.character,
             event.payload,
-            math.floor((GetTime() - event.endedAt) * TIMING_TICKS_PER_SECOND + 0.5000001),
-            math.floor((event.endedAt - event.startedAt) * TIMING_TICKS_PER_SECOND + 0.5000001)
+            floor((GetTime() - event.endedAt) * TIMING_TICKS_PER_SECOND + 0.5000001),
+            floor((event.endedAt - event.startedAt) * TIMING_TICKS_PER_SECOND + 0.5000001)
         )
 
         if options.Observe then
@@ -468,7 +466,7 @@ local function CreateTransport(options)
         busy = false
 
         while queue[1] do
-            local event = table.remove(queue, 1)
+            local event = table.remove(queue, 1) ---@type ClientBeaconEvent
             if not frame then
                 CreateBeaconFrame()
             end
@@ -493,15 +491,6 @@ local function CreateTransport(options)
         stream.Resume()
     end
 
-    ---@class ClientBeaconStream
-    ---@field public Queue fun(message: ClientBeaconStreamMessage): boolean, string?
-    ---@field public StartTest fun(): boolean, string?
-    ---@field public IsShowing fun(): boolean
-    ---@field public Resume fun()
-    ---@field public Stop fun()
-    ---@field public Pending fun(): number
-    ---@field public InspectQueue fun(visitor: fun(current: ClientBeaconStreamMessage?, waiting: ClientBeaconStreamMessage[]): any): any
-
     -- A nested function scope, for the module's local limit.
     stream = (function()
         local SYMBOL_TYPE = 7
@@ -519,20 +508,20 @@ local function CreateTransport(options)
         local MIN_SYMBOL_FRAMES = 2
         local MS_PER_SECOND = 1000
 
-        ---@class ClientBeaconStreamMessage
-        ---@field public kind number
-        ---@field public key? string
+        ---@class ClientBeaconStreamMessage @What `Queue` accepts. The stream keeps a copy, with every other field the caller set.
+        ---@field public kind number @0 to 255. 0 is the stream test.
+        ---@field public key? string @For the owner's queue policy. The library doesn't read it.
         ---@field public priority? number @Lower values are scheduled first.
         ---@field public restartOnInterrupt? boolean @Defaults to restarting after geometry changes.
-        ---@field public symbolMs number
-        ---@field public body? string
-        ---@field public Build? fun(referenceTime: number): string?
-        ---@field public pauseAfter? number
-        ---@field public stream? number
-        ---@field public symbols? string[]
-        ---@field public nextIndex? number
+        ---@field public symbolMs number @How long each symbol is shown, in milliseconds.
+        ---@field public body? string @The message body. Without it `Build` supplies it.
+        ---@field public Build? fun(referenceTime: number): string? @Runs once, when the message starts. Anything but a string drops the message.
+        ---@field public pauseAfter? number @Seconds to wait before the next message.
+        ---@field public stream? number @The stream id, set when the message starts.
+        ---@field public symbols? string[] @The encoded symbols, set when the message starts.
+        ---@field public nextIndex? number @How many symbols have been shown, set when the message starts.
 
-        local api = {} ---@class ClientBeaconStream
+        local api = {} ---@class ClientBeaconStream @The legacy sender's message stream.
         local nextStream = 0
         local messages = {} ---@type ClientBeaconStreamMessage[]
         local current ---@type ClientBeaconStreamMessage?
@@ -552,7 +541,7 @@ local function CreateTransport(options)
             assert(UnsignedInteger(streamId, MAX_STREAM) == streamId, "symbol stream must be 0-255")
             assert(UnsignedInteger(count, MAX_DATA_SYMBOLS) == count and count > 0, "symbol count must be 1-204")
             assert(
-                UnsignedInteger(index, MAX_BYTE) == index and index < count + math.ceil(count / DATA_SYMBOLS_PER_PARITY),
+                UnsignedInteger(index, MAX_BYTE) == index and index < count + ceil(count / DATA_SYMBOLS_PER_PARITY),
                 "symbol index must be below its count plus parity"
             )
             assert(type(payload) == "string" and #payload == SYMBOL_PAYLOAD_BYTES, "symbol payload must be 43 bytes")
@@ -609,16 +598,16 @@ local function CreateTransport(options)
                 "invalid framed message size"
             )
 
-            local count = math.ceil(#message / SYMBOL_PAYLOAD_BYTES)
-            local parity = math.ceil(count / DATA_SYMBOLS_PER_PARITY)
-            local payloads = {}
+            local count = ceil(#message / SYMBOL_PAYLOAD_BYTES)
+            local parity = ceil(count / DATA_SYMBOLS_PER_PARITY)
+            local payloads = {} ---@type string[]
             for index = 0, count - 1 do
                 local payload = message:sub(index * SYMBOL_PAYLOAD_BYTES + 1, (index + 1) * SYMBOL_PAYLOAD_BYTES)
                 payloads[index + 1] = payload .. string.rep("\0", SYMBOL_PAYLOAD_BYTES - #payload)
             end
 
             for index = count, count + parity - 1 do
-                local group, bytes = index - count, {}
+                local group, bytes = index - count, {} ---@type number, string[]
                 for position = 1, SYMBOL_PAYLOAD_BYTES do
                     local value = 0
                     for member = group, count - 1, parity do
@@ -629,7 +618,7 @@ local function CreateTransport(options)
                 payloads[index + 1] = table.concat(bytes)
             end
 
-            local symbols = {}
+            local symbols = {} ---@type string[]
             for index = 0, count + parity - 1 do
                 symbols[index + 1] = clientbeacon.EncodeSymbol(streamId, index, count, payloads[index + 1])
             end
@@ -710,7 +699,7 @@ local function CreateTransport(options)
             if now > shownAt then
                 frames = frames + 1
             end
-            if frames < MIN_SYMBOL_FRAMES or math.floor((now - shownAt) * MS_PER_SECOND + 0.5) < current.symbolMs then
+            if frames < MIN_SYMBOL_FRAMES or floor((now - shownAt) * MS_PER_SECOND + 0.5) < current.symbolMs then
                 return
             end
 
@@ -757,7 +746,7 @@ local function CreateTransport(options)
                     end
                 end
 
-                local message = table.remove(messages, selected)
+                local message = table.remove(messages, selected) ---@type ClientBeaconStreamMessage
                 local referenceTime = GetTime()
                 local body = message.body or ReadAPI(message.Build, referenceTime)
                 if type(body) == "string" and #body <= MAX_DATA_SYMBOLS * SYMBOL_PAYLOAD_BYTES - MESSAGE_FRAMING_BYTES then
@@ -771,7 +760,7 @@ local function CreateTransport(options)
                     end
 
                     if options.IsDebugEnabled() then
-                        local count = math.ceil(#bytes / SYMBOL_PAYLOAD_BYTES)
+                        local count = ceil(#bytes / SYMBOL_PAYLOAD_BYTES)
                         options.Debug(
                             format(
                                 "Beacon data stream %d: %s message, %d data and %d parity symbols at %d ms, code %s",
@@ -853,7 +842,7 @@ local function CreateTransport(options)
                 or message.symbolMs ~= message.symbolMs
                 or message.symbolMs <= 0
                 or message.symbolMs >= math.huge
-                or (message.priority ~= nil and (type(message.priority) ~= "number" or message.priority ~= message.priority or math.abs(
+                or (message.priority ~= nil and (type(message.priority) ~= "number" or message.priority ~= message.priority or abs(
                     message.priority
                 ) == math.huge))
                 or (message.pauseAfter ~= nil and (type(message.pauseAfter) ~= "number" or message.pauseAfter ~= message.pauseAfter or message.pauseAfter < 0 or message.pauseAfter >= math.huge))
@@ -871,7 +860,11 @@ local function CreateTransport(options)
                 return false, "stream queue full"
             end
 
+            ---@class ClientBeaconStreamMessageCopy : ClientBeaconStreamMessage @The stream's own copy, with whatever else the caller set.
+            ---@field [string] any
             local pending = {}
+            ---@param key string
+            ---@param value any
             for key, value in pairs(message) do
                 pending[key] = value
             end
@@ -889,8 +882,9 @@ local function CreateTransport(options)
         end
 
         -- Internal owner policy hook. The current message is immutable once rendering starts.
-        ---@param visitor fun(current: ClientBeaconStreamMessage?, waiting: ClientBeaconStreamMessage[]): any
-        ---@return any result
+        ---@generic A, B
+        ---@param visitor fun(current: ClientBeaconStreamMessage?, waiting: ClientBeaconStreamMessage[]): A?, B?
+        ---@return A, B @What the visitor returned.
         function api.InspectQueue(visitor)
             return visitor(current, messages)
         end
@@ -1003,6 +997,8 @@ local function CreateTransport(options)
         end
     end
 
+    --- Suspending clears both queues and refuses new work until it is lifted.
+    ---@param value boolean
     function clientbeacon.SetSuspended(value)
         suspended = value == true
         if suspended then
@@ -1037,9 +1033,9 @@ local function CreateTransport(options)
 end
 
 --- Acquires the one renderer for the session. This owner API is internal and evolving.
----@param owner table
+---@param owner table @Identifies the integration. The same owner gets the same transport again.
 ---@param options LibClientBeaconOptions
----@return LibClientBeaconTransport? transport
+---@return (LibClientBeaconTransport|LibClientBeaconPacketTransport)? transport @The packet transport when `GetDefinition` returns something, otherwise the legacy sender.
 ---@return string? reason
 function lib:Acquire(owner, options)
     assert(type(owner) == "table", "owner must be a table")
@@ -1059,7 +1055,11 @@ function lib:Acquire(owner, options)
     end
 
     -- Keep a private callback snapshot. Integration errors must not strand a rendering timer.
+    ---@class LibClientBeaconCallbacks : LibClientBeaconOptions @The owner's callbacks, each inside an error boundary.
+    ---@field [string] function
     local callbacks = {}
+    ---@param key string
+    ---@param callback function
     for key, callback in pairs(options) do
         if type(callback) == "function" then
             callbacks[key] = function(...)
