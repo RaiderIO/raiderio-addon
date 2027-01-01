@@ -8,7 +8,7 @@ local function journal()
     local callbacks, registered = {}, {}
     local now = 1792000000
     local guid = "Player-123-00000001"
-    local loot, target = {}, nil
+    local loot, target, quality, exports = {}, nil, 1, 0
     CreateFrame = function() return {
         RegisterEvent = function(_, event) registered[event] = true end,
         UnregisterAllEvents = function() registered = {} end,
@@ -37,6 +37,7 @@ local function journal()
     GetNumLootItems = function() return #loot end
     GetLootSlotLink = function(slot) return "|cffffffff|Hitem:" .. loot[slot].item .. ":0|h[Material]|h|r" end
     GetLootSourceInfo = function(slot) return loot[slot].source, 1 end
+    GetItemInfo = function() return "Material", nil, quality end
     local ns = {
         CLIENT_CONFIG = {
             enableJourneyMetadata = true, enableClientBeacon = true, enableJourneys = true,
@@ -56,6 +57,11 @@ local function journal()
     }
     RaiderIO_Journeys, RaiderIO_JourneyExport = nil, nil
     assert(loadfile("journeys.lua"))("RaiderIO", ns)
+    local export = ns.JourneyJournal.Export
+    ns.JourneyJournal.Export = function(...)
+        exports = exports + 1
+        return export(...)
+    end
     local function event(name, ...)
         assert(registered[name], "unregistered " .. name)
         callbacks.OnEvent(nil, name, ...)
@@ -92,6 +98,10 @@ local function journal()
         event("LOOT_CLOSED")
     end
     function session.target(value) target = value end
+    --- The quality the client answers for an item; nil while it has not loaded the item.
+    function session.quality(value) quality = value end
+    --- How many times the export was rebuilt.
+    function session.exports() return exports end
     --- Every sample's gathers, as "skill:item:node" joined by "," within a sample and " " between samples.
     function session.gathers()
         local samples = {}
@@ -143,6 +153,16 @@ session.advance(90)
 session.open(node(2843), SILVERLEAF)
 session.receive(SILVERLEAF)
 assert(session.gathers() == before, "loot alone is no gather")
+
+-- The export holds only the size of the loot queue. Loot that no rule keeps leaves it as it was; an item the
+-- client has not loaded yet waits in the queue, which the export must show.
+local rebuilt = session.exports()
+session.receive(SILVERLEAF)
+assert(session.exports() == rebuilt, "loot that changes nothing does not rebuild the export")
+session.quality(nil)
+session.receive(SWIFTTHISTLE)
+assert(session.exports() == rebuilt + 1, "an item waiting for its quality rebuilds the export once")
+session.quality(1)
 
 -- Skinning names the creature skinned.
 local boar = "Creature-0-4170-0-41-" .. BOAR .. "-00003C5C5B"

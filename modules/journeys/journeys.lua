@@ -5352,8 +5352,12 @@ local function Zone(context)
     end
 end
 
+--- Sends a queued item's loot once its quality is known. The export holds only the queue's size, so an item
+--- queued by the call's own loot message (`fresh`) and finished here leaves the export as it was.
 ---@param id number
-local function FinishItem(id)
+---@param fresh? boolean
+---@return boolean? finished
+local function FinishItem(id, fresh)
     local pending = pendingItems[id]
     if not current or not pending or pending.guid ~= current.guid then
         return
@@ -5369,7 +5373,8 @@ local function FinishItem(id)
         local _, reason = current:Observe("item_looted", id, quality, pending.context, false, pending.scopeId, nil, row, origin)
         if not reason then
             pendingItems[id] = nil
-            exportDirty = true
+            if not fresh then exportDirty = true end
+            return true
         end
     end
 end
@@ -5457,14 +5462,14 @@ local function Loot(message, actor, ownerGuid)
         return
     end
 
-    if not pendingItems[id] then
+    local fresh = not pendingItems[id]
+    if fresh then
         local context = Context()
         pendingItems[id] = { guid = current.guid, scopeId = current.scopeId, context = context,
             historyOrigin = journal.HistoryOrigin(current, "event", context) }
-        exportDirty = true
     end
 
-    FinishItem(id)
+    if not FinishItem(id, fresh) and fresh then exportDirty = true end
 end
 
 local function Refresh()
