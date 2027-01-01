@@ -660,7 +660,7 @@ function journal.ValidHeartbeat(heartbeat, guid)
         or (heartbeat.skills ~= nil or heartbeat.reputation ~= nil)
         and not (ns.JourneyProgress and ns.JourneyProgress.ValidHeartbeat(heartbeat))
         or heartbeat.gathers ~= nil and not journal.ValidGathers(heartbeat.gathers)
-        or heartbeat.goldCopper ~= nil and not Number(heartbeat.goldCopper) then
+        or heartbeat.copper ~= nil and not Number(heartbeat.copper) then
         return false
     end
     local location = heartbeat.location
@@ -3088,30 +3088,24 @@ local function Context(expectedLevel)
     return context
 end
 
---- Whether the desktop has said it can read the balance on heartbeats.
+--- Whether the desktop ignores a heartbeat field it does not know, so an optional field needs no flag of its own.
+--- Only a desktop with the open readers writes the rested flag; the builds before them reject an unknown key.
 ---@return boolean
-function journal.GoldEnabled()
+function journal.OpenHeartbeats()
     local config = ns.CLIENT_CONFIG
-    return type(config) == "table" and config.journeyGoldProtocol == 1
+    return type(config) == "table" and config.journeyRestedProtocol == 1
 end
 
 --- The money in the bags for a sample, in copper: with a session's first sample, then when it differs from the last
 --- one recorded. A sample taken as the world is left carries none, since the client may no longer answer.
 ---@param context JourneyContext
 ---@param leaving? boolean
----@return number? goldCopper
+---@return number? copper
 function journal.HeartbeatGold(context, leaving)
-    if leaving or not journal.GoldEnabled() then return end
+    if leaving or not journal.OpenHeartbeats() then return end
     local gold = context.goldCopper
     if not Number(gold) or gold == current.heartbeatGold then return end
     return gold
-end
-
---- Whether the desktop has said it can read the gathers on heartbeats.
----@return boolean
-function journal.GathersEnabled()
-    local config = ns.CLIENT_CONFIG
-    return type(config) == "table" and config.journeyGatherProtocol == 1
 end
 
 -- Heartbeats share the beacon's envelope budget, and a gather samples one at once, so a sample seldom holds two.
@@ -3143,7 +3137,7 @@ end
 --- The gathers no sample has carried yet, oldest first, for the next one.
 ---@return table[]? gathers
 function journal.HeartbeatGathers()
-    if not journal.GathersEnabled() then
+    if not journal.OpenHeartbeats() then
         current.gathers = nil
         return
     end
@@ -3320,7 +3314,7 @@ function journal.Heartbeat(now, context, rest, leaving)
     local location = ns.ClientBeacon and Read(ns.ClientBeacon.GetJourneyLocation, ns.ClientBeacon)
     local skills, reputation, progress = journal.HeartbeatProgress(context.occurredAt)
     local gathers = journal.HeartbeatGathers()
-    local goldCopper = journal.HeartbeatGold(context, leaving)
+    local copper = journal.HeartbeatGold(context, leaving)
     current.heartbeatSequence = (current.heartbeatSequence or 0) + 1
     sampleContext.rested, sampleContext.resting, sampleContext.restedBonus =
         journal.HeartbeatRested(rest, current.heartbeatSequence)
@@ -3332,7 +3326,7 @@ function journal.Heartbeat(now, context, rest, leaving)
         sequence = current.heartbeatSequence, context = sampleContext,
         location = location, groupType = groupType, groupSize = groupSize, instanceId = instanceId,
         gapBefore = current.heartbeatGap == true or current.heartbeatLastAt == nil,
-        skills = skills, reputation = reputation, gathers = gathers, goldCopper = goldCopper,
+        skills = skills, reputation = reputation, gathers = gathers, copper = copper,
     }
     if journal.RecordHeartbeat(current, heartbeat) then
         current.heartbeatLastAt = now
@@ -3341,7 +3335,7 @@ function journal.Heartbeat(now, context, rest, leaving)
         if progress then current.progress, current.state.progress = progress, progress end
         -- A gather leaves the queue only with the recorded sample that carries it.
         for _ = 1, gathers and #gathers or 0 do table.remove(current.gathers, 1) end
-        if goldCopper then current.heartbeatGold = goldCopper end
+        if copper then current.heartbeatGold = copper end
         if sampleContext.rested then
             current.heartbeatRested = {
                 units = sampleContext.rested, level = sampleContext.level, resting = sampleContext.resting,
@@ -4514,7 +4508,7 @@ function journal.GatherSkill(spell)
     local observer = evidence.observer
     local skill = observer and observer:Profession(spell, "gathering")
     if skill and observer:Enabled("gatheringProfession") then return skill, true end
-    if journal.GathersEnabled() then return skill or GatherSpells()[spell], false end
+    if journal.OpenHeartbeats() then return skill or GatherSpells()[spell], false end
 end
 
 ---@param spell number
@@ -4536,7 +4530,7 @@ end
 ---@param gather table
 ---@param item number
 function journal.CountGather(gather, item)
-    if gather.counted or not journal.GathersEnabled() then return end
+    if gather.counted or not journal.OpenHeartbeats() then return end
     gather.counted = true
     local source = gather.source
     local node = gather.skill == 393 and CreatureID(source)

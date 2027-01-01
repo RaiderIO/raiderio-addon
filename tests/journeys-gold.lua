@@ -37,7 +37,7 @@ local function journal(protocol)
     local ns = {
         CLIENT_CONFIG = {
             enableJourneyMetadata = true, enableClientBeacon = true, enableJourneys = true,
-            enableJourneyHeartbeats = true, journeyGoldProtocol = protocol,
+            enableJourneyHeartbeats = true, journeyRestedProtocol = protocol,
             beaconConfigMarker = 4660, journeyMetadataScope = { id = "12345678-1234-1234-1234-123456789abc" },
             journeyObservationProtocol = 2, journeySourceInstallId = "source-install",
         },
@@ -77,7 +77,7 @@ local function journal(protocol)
     function session.balances()
         local samples = {}
         for index, heartbeat in ipairs(RaiderIO_Journeys.journals[guid].heartbeats or {}) do
-            samples[index] = heartbeat.goldCopper and tostring(heartbeat.goldCopper) or "-"
+            samples[index] = heartbeat.copper and tostring(heartbeat.copper) or "-"
         end
         return table.concat(samples, " ")
     end

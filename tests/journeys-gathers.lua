@@ -40,7 +40,7 @@ local function journal(protocol)
     local ns = {
         CLIENT_CONFIG = {
             enableJourneyMetadata = true, enableClientBeacon = true, enableJourneys = true,
-            enableJourneyHeartbeats = true, journeyGatherProtocol = protocol,
+            enableJourneyHeartbeats = true, journeyRestedProtocol = protocol,
             beaconConfigMarker = 4660, journeyMetadataScope = { id = "12345678-1234-1234-1234-123456789abc" },
             journeyObservationProtocol = 2, journeySourceInstallId = "source-install",
         },
