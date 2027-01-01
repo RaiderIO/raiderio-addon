@@ -3088,16 +3088,15 @@ local function Context(expectedLevel)
     return context
 end
 
---- The money in the bags for a sample, in copper: with a session's first sample, then when it differs from the last
---- one recorded. A sample taken as the world is left carries none, since the client may no longer answer.
+--- The money in the bags for a sample, in copper. Every sample carries it, changed or not, so the desktop knows when
+--- a balance was last seen. A sample taken as the world is left carries none, since the client may no longer answer.
 ---@param context JourneyContext
 ---@param leaving? boolean
 ---@return number? copper
 function journal.HeartbeatGold(context, leaving)
     if leaving then return end
     local gold = context.goldCopper
-    if not Number(gold) or gold == current.heartbeatGold then return end
-    return gold
+    if Number(gold) then return gold end
 end
 
 -- Heartbeats share the beacon's envelope budget, and a gather samples one at once, so a sample seldom holds two.
@@ -3323,7 +3322,6 @@ function journal.Heartbeat(now, context, rest, leaving)
         if progress then current.progress, current.state.progress = progress, progress end
         -- A gather leaves the queue only with the recorded sample that carries it.
         for _ = 1, gathers and #gathers or 0 do table.remove(current.gathers, 1) end
-        if copper then current.heartbeatGold = copper end
         if sampleContext.rested then
             current.heartbeatRested = {
                 units = sampleContext.rested, level = sampleContext.level, resting = sampleContext.resting,

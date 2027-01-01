@@ -87,19 +87,19 @@ end
 local session = journal()
 assert(session.balances() == "12500", "a session's first sample holds the balance: " .. session.balances())
 session.advance(61)
-assert(session.balances() == "12500 -", "an unchanged balance is not sent again: " .. session.balances())
+assert(session.balances() == "12500 12500", "an unchanged balance is sent again, as a reading of its time: " .. session.balances())
 session.money(9000)
 session.advance(61)
-assert(session.balances() == "12500 - 9000", "a changed balance goes in the next sample: " .. session.balances())
+assert(session.balances() == "12500 12500 9000", "a changed balance goes in the next sample: " .. session.balances())
 session.money(0)
 session.advance(61)
-assert(session.balances() == "12500 - 9000 0", "a balance of none is a balance: " .. session.balances())
+assert(session.balances() == "12500 12500 9000 0", "a balance of none is a balance: " .. session.balances())
 
 -- A sample taken as the world is left carries no balance: the client may answer none for a full purse.
 session = journal()
 session.advance(61)
 session.advance(2)
 session.leave()
-assert(session.balances() == "12500 - -", "the sample taken on leaving the world holds no balance: " .. session.balances())
+assert(session.balances() == "12500 12500 -", "the sample taken on leaving the world holds no balance: " .. session.balances())
 
 print("journeys-gold: ok")
