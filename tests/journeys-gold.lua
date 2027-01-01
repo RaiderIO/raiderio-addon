@@ -1,5 +1,5 @@
 -- Run from modules/journeys with Lua 5.1 and 5.4. The money in the bags on a Journey heartbeat.
-local function journal(protocol)
+local function journal()
     local callbacks, registered = {}, {}
     local now = 1792000000
     local guid = "Player-123-00000001"
@@ -37,7 +37,7 @@ local function journal(protocol)
     local ns = {
         CLIENT_CONFIG = {
             enableJourneyMetadata = true, enableClientBeacon = true, enableJourneys = true,
-            enableJourneyHeartbeats = true, journeyRestedProtocol = protocol,
+            enableJourneyHeartbeats = true,
             beaconConfigMarker = 4660, journeyMetadataScope = { id = "12345678-1234-1234-1234-123456789abc" },
             journeyObservationProtocol = 2, journeySourceInstallId = "source-install",
         },
@@ -84,7 +84,7 @@ local function journal(protocol)
     return session
 end
 
-local session = journal(1)
+local session = journal()
 assert(session.balances() == "12500", "a session's first sample holds the balance: " .. session.balances())
 session.advance(61)
 assert(session.balances() == "12500 -", "an unchanged balance is not sent again: " .. session.balances())
@@ -96,15 +96,10 @@ session.advance(61)
 assert(session.balances() == "12500 - 9000 0", "a balance of none is a balance: " .. session.balances())
 
 -- A sample taken as the world is left carries no balance: the client may answer none for a full purse.
-session = journal(1)
+session = journal()
 session.advance(61)
 session.advance(2)
 session.leave()
 assert(session.balances() == "12500 - -", "the sample taken on leaving the world holds no balance: " .. session.balances())
-
--- A desktop that has not said it reads the balance is sent none: it would reject the unknown key.
-session = journal(nil)
-session.advance(61)
-assert(session.balances() == "- -", "no balance without the protocol: " .. session.balances())
 
 print("journeys-gold: ok")

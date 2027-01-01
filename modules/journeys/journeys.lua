@@ -3088,21 +3088,13 @@ local function Context(expectedLevel)
     return context
 end
 
---- Whether the desktop ignores a heartbeat field it does not know, so an optional field needs no flag of its own.
---- Only a desktop with the open readers writes the rested flag; the builds before them reject an unknown key.
----@return boolean
-function journal.OpenHeartbeats()
-    local config = ns.CLIENT_CONFIG
-    return type(config) == "table" and config.journeyRestedProtocol == 1
-end
-
 --- The money in the bags for a sample, in copper: with a session's first sample, then when it differs from the last
 --- one recorded. A sample taken as the world is left carries none, since the client may no longer answer.
 ---@param context JourneyContext
 ---@param leaving? boolean
 ---@return number? copper
 function journal.HeartbeatGold(context, leaving)
-    if leaving or not journal.OpenHeartbeats() then return end
+    if leaving then return end
     local gold = context.goldCopper
     if not Number(gold) or gold == current.heartbeatGold then return end
     return gold
@@ -3137,10 +3129,6 @@ end
 --- The gathers no sample has carried yet, oldest first, for the next one.
 ---@return table[]? gathers
 function journal.HeartbeatGathers()
-    if not journal.OpenHeartbeats() then
-        current.gathers = nil
-        return
-    end
     local pending = current.gathers
     if not pending or #pending == 0 then return end
     local gathers = {}
@@ -4508,7 +4496,7 @@ function journal.GatherSkill(spell)
     local observer = evidence.observer
     local skill = observer and observer:Profession(spell, "gathering")
     if skill and observer:Enabled("gatheringProfession") then return skill, true end
-    if journal.OpenHeartbeats() then return skill or GatherSpells()[spell], false end
+    return skill or GatherSpells()[spell], false
 end
 
 ---@param spell number
@@ -4530,7 +4518,7 @@ end
 ---@param gather table
 ---@param item number
 function journal.CountGather(gather, item)
-    if gather.counted or not journal.OpenHeartbeats() then return end
+    if gather.counted then return end
     gather.counted = true
     local source = gather.source
     local node = gather.skill == 393 and CreatureID(source)

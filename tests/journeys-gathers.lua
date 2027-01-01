@@ -4,7 +4,7 @@ local HERBALISM, MINING, SKINNING = 182, 186, 393
 local SILVERLEAF, SWIFTTHISTLE, COPPER_ORE, LIGHT_LEATHER = 765, 2452, 2770, 2318
 local SILVERLEAF_NODE, COPPER_VEIN, BOAR = 1617, 1731, 3098
 
-local function journal(protocol)
+local function journal()
     local callbacks, registered = {}, {}
     local now = 1792000000
     local guid = "Player-123-00000001"
@@ -40,7 +40,7 @@ local function journal(protocol)
     local ns = {
         CLIENT_CONFIG = {
             enableJourneyMetadata = true, enableClientBeacon = true, enableJourneys = true,
-            enableJourneyHeartbeats = true, journeyRestedProtocol = protocol,
+            enableJourneyHeartbeats = true,
             beaconConfigMarker = 4660, journeyMetadataScope = { id = "12345678-1234-1234-1234-123456789abc" },
             journeyObservationProtocol = 2, journeySourceInstallId = "source-install",
         },
@@ -110,7 +110,7 @@ end
 --- A node's GUID: `spawn` tells two nodes of one kind apart.
 local function node(entry, spawn) return "GameObject-0-4170-0-41-" .. entry .. "-00003C5C5" .. (spawn or "B") end
 
-local session = journal(1)
+local session = journal()
 local before, records = session.samples(), session.records()
 session.gather(HERB_GATHERING, node(SILVERLEAF_NODE), SILVERLEAF, SWIFTTHISTLE)
 assert(session.gathers() == "182:765:1617",
@@ -149,7 +149,7 @@ session.gather(SKINNING_SPELL, boar, LIGHT_LEATHER)
 assert(session.gathers():match(" 393:2318:3098$"), "skinning's node is the creature: " .. session.gathers())
 
 -- Two gathers inside one second share the next sample, since a sample is taken at most once a second.
-session = journal(1)
+session = journal()
 session.gather(HERB_GATHERING, node(SILVERLEAF_NODE, "E"), SILVERLEAF)
 session.cast(HERB_GATHERING)
 session.open(node(SILVERLEAF_NODE, "D"), SILVERLEAF)
@@ -159,12 +159,5 @@ session.advance(61)
 assert(session.gathers() == "182:765:1617 182:765:1617", "and goes in the next one: " .. session.gathers())
 session.advance(61)
 assert(session.gathers() == "182:765:1617 182:765:1617", "a gather is reported once")
-
--- A desktop that has not said it reads gathers is sent none: it would reject the unknown key.
-session = journal(nil)
-before = session.samples()
-session.gather(HERB_GATHERING, node(SILVERLEAF_NODE), SILVERLEAF)
-session.advance(61)
-assert(session.gathers() == "" and session.samples() == before + 1, "no gathers and no extra sample without the protocol")
 
 print("journeys-gathers: ok")
