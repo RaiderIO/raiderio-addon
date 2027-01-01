@@ -659,7 +659,8 @@ function journal.ValidHeartbeat(heartbeat, guid)
         or heartbeat.instanceId ~= nil and (not Number(heartbeat.instanceId) or heartbeat.instanceId < 1)
         or (heartbeat.skills ~= nil or heartbeat.reputation ~= nil)
         and not (ns.JourneyProgress and ns.JourneyProgress.ValidHeartbeat(heartbeat))
-        or heartbeat.gathers ~= nil and not journal.ValidGathers(heartbeat.gathers) then
+        or heartbeat.gathers ~= nil and not journal.ValidGathers(heartbeat.gathers)
+        or heartbeat.goldCopper ~= nil and not Number(heartbeat.goldCopper) then
         return false
     end
     local location = heartbeat.location
@@ -3087,6 +3088,25 @@ local function Context(expectedLevel)
     return context
 end
 
+--- Whether the desktop has said it can read the balance on heartbeats.
+---@return boolean
+function journal.GoldEnabled()
+    local config = ns.CLIENT_CONFIG
+    return type(config) == "table" and config.journeyGoldProtocol == 1
+end
+
+--- The money in the bags for a sample, in copper: with a session's first sample, then when it differs from the last
+--- one recorded. A sample taken as the world is left carries none, since the client may no longer answer.
+---@param context JourneyContext
+---@param leaving? boolean
+---@return number? goldCopper
+function journal.HeartbeatGold(context, leaving)
+    if leaving or not journal.GoldEnabled() then return end
+    local gold = context.goldCopper
+    if not Number(gold) or gold == current.heartbeatGold then return end
+    return gold
+end
+
 --- Whether the desktop has said it can read the gathers on heartbeats.
 ---@return boolean
 function journal.GathersEnabled()
@@ -3269,7 +3289,7 @@ function journal.HeartbeatDueAt(interval)
     return now
 end
 
-function journal.Heartbeat(now, context, rest)
+function journal.Heartbeat(now, context, rest, leaving)
     if not Number(context.occurredAt) or not Number(context.level) or type(context.name) ~= "string"
         or type(context.realm) ~= "string" then return end
     local sampleContext = {
@@ -3300,6 +3320,7 @@ function journal.Heartbeat(now, context, rest)
     local location = ns.ClientBeacon and Read(ns.ClientBeacon.GetJourneyLocation, ns.ClientBeacon)
     local skills, reputation, progress = journal.HeartbeatProgress(context.occurredAt)
     local gathers = journal.HeartbeatGathers()
+    local goldCopper = journal.HeartbeatGold(context, leaving)
     current.heartbeatSequence = (current.heartbeatSequence or 0) + 1
     sampleContext.rested, sampleContext.resting, sampleContext.restedBonus =
         journal.HeartbeatRested(rest, current.heartbeatSequence)
@@ -3311,7 +3332,7 @@ function journal.Heartbeat(now, context, rest)
         sequence = current.heartbeatSequence, context = sampleContext,
         location = location, groupType = groupType, groupSize = groupSize, instanceId = instanceId,
         gapBefore = current.heartbeatGap == true or current.heartbeatLastAt == nil,
-        skills = skills, reputation = reputation, gathers = gathers,
+        skills = skills, reputation = reputation, gathers = gathers, goldCopper = goldCopper,
     }
     if journal.RecordHeartbeat(current, heartbeat) then
         current.heartbeatLastAt = now
@@ -3320,6 +3341,7 @@ function journal.Heartbeat(now, context, rest)
         if progress then current.progress, current.state.progress = progress, progress end
         -- A gather leaves the queue only with the recorded sample that carries it.
         for _ = 1, gathers and #gathers or 0 do table.remove(current.gathers, 1) end
+        if goldCopper then current.heartbeatGold = goldCopper end
         if sampleContext.rested then
             current.heartbeatRested = {
                 units = sampleContext.rested, level = sampleContext.level, resting = sampleContext.resting,
@@ -3345,7 +3367,7 @@ end
 -- World teardown can still send a final heartbeat, using only the other context fields.
 function journal.TransitionHeartbeat(context, rest)
     local now = journal.HeartbeatDueAt(journal.TRANSITION_HEARTBEAT_INTERVAL)
-    if now then journal.Heartbeat(now, context or Context(), rest) end
+    if now then journal.Heartbeat(now, context or Context(), rest, not context) end
 end
 
 -- Positive, read-only event evidence; all output uses the existing scoped journal and first markers.
