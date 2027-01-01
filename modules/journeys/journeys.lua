@@ -5402,7 +5402,9 @@ local function Loot(message, actor, ownerGuid)
         return
     end
 
-    if type(actor) == "string" and actor ~= "" then
+    -- The owner's GUID settles whose loot it is. Only a message without one is matched by name: Forever writes
+    -- the sender as "Name Realm", which no name comparison here expects.
+    if (type(ownerGuid) ~= "string" or ownerGuid == "") and type(actor) == "string" and actor ~= "" then
         local name, realm = Read(UnitName, "player")
         realm = realm or Read(GetRealmName)
         if actor ~= name and actor ~= (tostring(name) .. "-" .. tostring(realm)) then

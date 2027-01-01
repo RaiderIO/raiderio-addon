@@ -78,7 +78,9 @@ local function journal()
         event("LOOT_READY")
     end
     function session.receive(item)
-        event("CHAT_MSG_LOOT", "You receive loot: |cffffffff|Hitem:" .. item .. ":0|h[Material]|h|r.", "")
+        -- As Forever sends it: the sender is "Name Realm", and the owner's GUID is the twelfth argument.
+        event("CHAT_MSG_LOOT", "You receive loot: |cffffffff|Hitem:" .. item .. ":0|h[Material]|h|r.",
+            "Traveler Doomhowl", nil, nil, nil, nil, nil, nil, nil, nil, nil, guid)
     end
     --- A whole gather: the cast, the node's loot window and each material received.
     function session.gather(spell, source, ...)
