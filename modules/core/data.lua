@@ -134,6 +134,7 @@ end
 ---@field public journeyKillCounterProtocol? number
 ---@field public journeyProgressProtocol? number
 ---@field public journeyRestedProtocol? number
+---@field public journeyGatheringProtocol? number
 ---@field public enableJourneyDolls? boolean
 ---@field public roamingThreatProtocol? number
 ---@field public canonicalInstanceProtocol? number

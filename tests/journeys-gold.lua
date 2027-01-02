@@ -2,7 +2,7 @@
 -- The game offers these as globals.
 floor, ceil, abs, min, max, random = math.floor, math.ceil, math.abs, math.min, math.max, math.random
 format = string.format
-local function journal()
+local function journal(protocol)
     local callbacks, registered = {}, {}
     local now = 1792000000
     local guid = "Player-123-00000001"
@@ -43,7 +43,7 @@ local function journal()
     local ns = {
         CLIENT_CONFIG = {
             enableJourneyMetadata = true, enableClientBeacon = true, enableJourneys = true,
-            enableJourneyHeartbeats = true,
+            enableJourneyHeartbeats = true, journeyGatheringProtocol = protocol,
             beaconConfigMarker = 4660, journeyMetadataScope = { id = "12345678-1234-1234-1234-123456789abc" },
             journeyObservationProtocol = 2, journeySourceInstallId = "source-install",
         },
@@ -97,6 +97,12 @@ local function journal()
 end
 
 local session = journal()
+session.advance(61)
+assert(session.balances() == "- -", "an older desktop still receives ordinary heartbeats without copper")
+assert(journal(2).balances() == "-", "an unknown gathering protocol must not opt in")
+assert(journal("1").balances() == "-", "a string must not opt in")
+
+session = journal(1)
 assert(session.balances() == "12500", "a session's first sample holds the balance: " .. session.balances())
 session.advance(61)
 assert(session.balances() == "12500 12500", "an unchanged balance is sent again, as a reading of its time: " .. session.balances())
@@ -108,7 +114,7 @@ session.advance(61)
 assert(session.balances() == "12500 12500 9000 0", "a balance of none is a balance: " .. session.balances())
 
 -- A sample taken as the world is left carries no balance: the client may answer none for a full purse.
-session = journal()
+session = journal(1)
 session.advance(61)
 session.advance(2)
 session.leave()

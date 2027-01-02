@@ -7,7 +7,8 @@ local HERBALISM, MINING, SKINNING = 182, 186, 393
 local SILVERLEAF, SWIFTTHISTLE, COPPER_ORE, LIGHT_LEATHER = 765, 2452, 2770, 2318
 local SILVERLEAF_NODE, COPPER_VEIN, BOAR = 1617, 1731, 3098
 
-local function journal()
+local function journal(protocol, saved, overrides)
+    local sent = {}
     local callbacks, registered = {}, {}
     local now = 1792000000
     local guid = "Player-123-00000001"
@@ -47,7 +48,7 @@ local function journal()
     local ns = {
         CLIENT_CONFIG = {
             enableJourneyMetadata = true, enableClientBeacon = true, enableJourneys = true,
-            enableJourneyHeartbeats = true,
+            enableJourneyHeartbeats = true, journeyGatheringProtocol = protocol,
             beaconConfigMarker = 4660, journeyMetadataScope = { id = "12345678-1234-1234-1234-123456789abc" },
             journeyObservationProtocol = 2, journeySourceInstallId = "source-install",
         },
@@ -59,9 +60,17 @@ local function journal()
                 { key = "journal-started", source = "journal_started", values = { 0 }, kind = "started", once = "rule" },
             },
         },
-        ClientBeacon = { Protocol = 8, QueueMessage = function() return true end, GetStatus = function() return { enabled = true, supported = true, width = 1 } end },
+        ClientBeacon = {
+            Protocol = 8,
+            QueueMessage = function(_, _, body, _, _, receipt)
+                if receipt and receipt.heartbeat then sent[#sent + 1] = body end
+                return true
+            end,
+            GetStatus = function() return { enabled = true, supported = true, width = 1 } end,
+        },
     }
-    RaiderIO_Journeys, RaiderIO_JourneyExport = nil, nil
+    for key, value in pairs(overrides or {}) do ns.CLIENT_CONFIG[key] = value end
+    RaiderIO_Journeys, RaiderIO_JourneyExport = saved, nil
     -- The shared helpers always load before the journeys files.
     ns.coreutil = ns.coreutil or { issecretvalue = function(value) return type(issecretvalue) == "function" and issecretvalue(value) or false end,
         GetGlobal = function(_, name) return _G[name] end,
@@ -83,7 +92,7 @@ local function journal()
     event("PLAYER_ENTERING_WORLD", true, false)
     event("LOADING_SCREEN_DISABLED")
     callbacks.OnUpdate(nil, 0.01)
-    local session = {}
+    local session = { sent = sent }
     function session.advance(seconds)
         now = now + seconds
         callbacks.OnUpdate(nil, seconds)
@@ -134,7 +143,7 @@ end
 --- A node's GUID: `spawn` tells two nodes of one kind apart.
 local function node(entry, spawn) return "GameObject-0-4170-0-41-" .. entry .. "-00003C5C5" .. (spawn or "B") end
 
-local session = journal()
+local session = journal(1)
 local before, records = session.samples(), session.records()
 session.gather(HERB_GATHERING, node(SILVERLEAF_NODE), SILVERLEAF, SWIFTTHISTLE)
 assert(session.gathers() == "182:765:1617",
@@ -183,7 +192,7 @@ session.gather(SKINNING_SPELL, boar, LIGHT_LEATHER)
 assert(session.gathers():match(" 393:2318:3098$"), "skinning's node is the creature: " .. session.gathers())
 
 -- Two gathers inside one second share the next sample, since a sample is taken at most once a second.
-session = journal()
+session = journal(1)
 session.gather(HERB_GATHERING, node(SILVERLEAF_NODE, "E"), SILVERLEAF)
 session.cast(HERB_GATHERING)
 session.open(node(SILVERLEAF_NODE, "D"), SILVERLEAF)
@@ -193,5 +202,37 @@ session.advance(61)
 assert(session.gathers() == "182:765:1617 182:765:1617", "and goes in the next one: " .. session.gathers())
 session.advance(61)
 assert(session.gathers() == "182:765:1617 182:765:1617", "a gather is reported once")
+
+-- Reload with an older desktop after recording a gather-only row and a copper-only row.
+-- Both must wait, while ordinary rows on either side still reach both readers.
+session = journal(1)
+session.gather(HERB_GATHERING, node(SILVERLEAF_NODE), SILVERLEAF)
+GetMoney = function() return 0 end
+session.advance(61)
+local rows = RaiderIO_Journeys.journals["Player-123-00000001"].heartbeats
+local gather, balance = rows[2], rows[3]
+assert(gather.gathers and not gather.copper and balance.copper == 0 and not balance.gathers)
+for _, config in ipairs({ { enableJourneyHeartbeats = false }, { journeyObservationProtocol = 1 } }) do
+    local disabled = journal(1, RaiderIO_Journeys, config)
+    assert(#disabled.sent == 0 and not RaiderIO_JourneyExport:find('"heartbeats"'), "a stray opt-in cannot enable replay")
+end
+session = journal(nil, RaiderIO_Journeys)
+before = session.samples()
+session.gather(MINING_SPELL, node(COPPER_VEIN), COPPER_ORE)
+assert(session.samples() == before, "an old config does not trigger a gather sample")
+session.advance(61)
+local oldBeacon = table.concat(session.sent)
+for _, output in ipairs({ oldBeacon, RaiderIO_JourneyExport }) do
+    assert(not output:find('"gathers"') and not output:find('"copper"'), "extended rows must wait")
+    assert(output:find(rows[1].id, 1, true) and output:find(rows[#rows].id, 1, true), "ordinary rows still pass")
+end
+assert(session.gathers() == "182:765:1617", "only the original gather stays in the journal")
+
+session = journal(1, RaiderIO_Journeys)
+session.advance(61)
+for _, output in ipairs({ table.concat(session.sent), RaiderIO_JourneyExport }) do
+    assert(output:find(gather.id, 1, true) and output:find('"gathers":[[182,765,1617]]', 1, true))
+    assert(output:find(balance.id, 1, true) and output:find('"copper":0', 1, true))
+end
 
 print("journeys-gathers: ok")
