@@ -1,4 +1,8 @@
 -- Run with Lua 5.1 and 5.4 from the addon root. Drive the real loading lifecycle.
+-- The game offers these as globals.
+floor, ceil, abs, min, max, random = math.floor, math.ceil, math.abs, math.min, math.max, math.random
+format = string.format
+
 local function check(clockAdvance, cachedClock)
     local callbacks, sent = {}, {}
     local frameTime = 1792000000
@@ -8,10 +12,13 @@ local function check(clockAdvance, cachedClock)
     CreateFrame = function()
         return {
             RegisterEvent = function() end,
+            RegisterUnitEvent = function() end,
             UnregisterAllEvents = function() end,
             SetScript = function(_, name, callback) callbacks[name] = callback end,
         }
     end
+    hooksecurefunc = function() end
+    C_EventUtils = { IsEventValid = function() return true end }
     UnitGUID = function() return guid end
     UnitClass = function() return "Warrior", "WARRIOR", 1 end
     UnitRace = function() return "Orc", "ORC", 2 end
@@ -40,13 +47,20 @@ local function check(clockAdvance, cachedClock)
         },
         ClientBeacon = {
             Protocol = 8,
+            GetStatus = function() return { enabled = true, supported = true, width = 1 } end,
             QueueMessage = function(_, _, body, key) sent[key] = body; return true end,
         },
     }
     if cachedClock then
         ns.FrameServerTime = function() return frameTime end
     end
-    assert(loadfile("journeys.lua"))("RaiderIO", ns)
+    -- The shared helpers always load before the journeys files.
+    ns.coreutil = ns.coreutil or { issecretvalue = function(value) return type(issecretvalue) == "function" and issecretvalue(value) or false end,
+        GetGlobal = function(_, name) return _G[name] end,
+        FrameRegisterEvent = function(frame, event) return frame:RegisterEvent(event) ~= false end,
+        FrameRegisterUnitEvent = function(frame, event, ...) return frame:RegisterUnitEvent(event, ...) ~= false end }
+    assert(loadfile("modules/core/validate.lua"))("RaiderIO", ns)
+    assert(loadfile("modules/journeys/journeys.lua"))("RaiderIO", ns)
     local function event(name, ...) callbacks.OnEvent(nil, name, ...) end
     event("PLAYER_LOGIN")
     event("TIME_PLAYED_MSG", 4)

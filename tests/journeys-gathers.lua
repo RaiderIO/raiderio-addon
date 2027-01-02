@@ -1,4 +1,7 @@
--- Run from modules/journeys with Lua 5.1 and 5.4. Each successful gather on a Journey heartbeat.
+-- Run from the repository root with Lua 5.1 and 5.4. Each successful gather on a Journey heartbeat.
+-- The game offers these as globals.
+floor, ceil, abs, min, max, random = math.floor, math.ceil, math.abs, math.min, math.max, math.random
+format = string.format
 local HERB_GATHERING, MINING_SPELL, SKINNING_SPELL = 2366, 2575, 8613
 local HERBALISM, MINING, SKINNING = 182, 186, 393
 local SILVERLEAF, SWIFTTHISTLE, COPPER_ORE, LIGHT_LEATHER = 765, 2452, 2770, 2318
@@ -11,9 +14,12 @@ local function journal()
     local loot, target, quality, exports = {}, nil, 1, 0
     CreateFrame = function() return {
         RegisterEvent = function(_, event) registered[event] = true end,
+        RegisterUnitEvent = function(_, event) registered[event] = true end,
         UnregisterAllEvents = function() registered = {} end,
         SetScript = function(_, name, fn) callbacks[name] = fn end
     } end
+    hooksecurefunc = function() end
+    C_EventUtils = { IsEventValid = function() return true end }
     UnitGUID = function(unit)
         if unit == "target" then return target end
         return guid
@@ -37,7 +43,7 @@ local function journal()
     GetNumLootItems = function() return #loot end
     GetLootSlotLink = function(slot) return "|cffffffff|Hitem:" .. loot[slot].item .. ":0|h[Material]|h|r" end
     GetLootSourceInfo = function(slot) return loot[slot].source, 1 end
-    GetItemInfo = function() return "Material", nil, quality end
+    C_Item = { GetItemInfo = function() return "Material", nil, quality end }
     local ns = {
         CLIENT_CONFIG = {
             enableJourneyMetadata = true, enableClientBeacon = true, enableJourneys = true,
@@ -53,10 +59,16 @@ local function journal()
                 { key = "journal-started", source = "journal_started", values = { 0 }, kind = "started", once = "rule" },
             },
         },
-        ClientBeacon = { Protocol = 8, QueueMessage = function() return true end },
+        ClientBeacon = { Protocol = 8, QueueMessage = function() return true end, GetStatus = function() return { enabled = true, supported = true, width = 1 } end },
     }
     RaiderIO_Journeys, RaiderIO_JourneyExport = nil, nil
-    assert(loadfile("journeys.lua"))("RaiderIO", ns)
+    -- The shared helpers always load before the journeys files.
+    ns.coreutil = ns.coreutil or { issecretvalue = function(value) return type(issecretvalue) == "function" and issecretvalue(value) or false end,
+        GetGlobal = function(_, name) return _G[name] end,
+        FrameRegisterEvent = function(frame, event) return frame:RegisterEvent(event) ~= false end,
+        FrameRegisterUnitEvent = function(frame, event, ...) return frame:RegisterUnitEvent(event, ...) ~= false end }
+    assert(loadfile("modules/core/validate.lua"))("RaiderIO", ns)
+    assert(loadfile("modules/journeys/journeys.lua"))("RaiderIO", ns)
     local export = ns.JourneyJournal.Export
     ns.JourneyJournal.Export = function(...)
         exports = exports + 1

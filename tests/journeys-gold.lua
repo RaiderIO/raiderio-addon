@@ -1,4 +1,7 @@
--- Run from modules/journeys with Lua 5.1 and 5.4. The money in the bags on a Journey heartbeat.
+-- Run from the repository root with Lua 5.1 and 5.4. The money in the bags on a Journey heartbeat.
+-- The game offers these as globals.
+floor, ceil, abs, min, max, random = math.floor, math.ceil, math.abs, math.min, math.max, math.random
+format = string.format
 local function journal()
     local callbacks, registered = {}, {}
     local now = 1792000000
@@ -8,9 +11,12 @@ local function journal()
     GetMoney = function() return money end
     CreateFrame = function() return {
         RegisterEvent = function(_, event) registered[event] = true end,
+        RegisterUnitEvent = function(_, event) registered[event] = true end,
         UnregisterAllEvents = function() registered = {} end,
         SetScript = function(_, name, fn) callbacks[name] = fn end
     } end
+    hooksecurefunc = function() end
+    C_EventUtils = { IsEventValid = function() return true end }
     UnitGUID = function(unit)
         if unit == "target" then return target end
         return guid
@@ -49,10 +55,16 @@ local function journal()
                 { key = "journal-started", source = "journal_started", values = { 0 }, kind = "started", once = "rule" },
             },
         },
-        ClientBeacon = { Protocol = 8, QueueMessage = function() return true end },
+        ClientBeacon = { Protocol = 8, QueueMessage = function() return true end, GetStatus = function() return { enabled = true, supported = true, width = 1 } end },
     }
     RaiderIO_Journeys, RaiderIO_JourneyExport = nil, nil
-    assert(loadfile("journeys.lua"))("RaiderIO", ns)
+    -- The shared helpers always load before the journeys files.
+    ns.coreutil = ns.coreutil or { issecretvalue = function(value) return type(issecretvalue) == "function" and issecretvalue(value) or false end,
+        GetGlobal = function(_, name) return _G[name] end,
+        FrameRegisterEvent = function(frame, event) return frame:RegisterEvent(event) ~= false end,
+        FrameRegisterUnitEvent = function(frame, event, ...) return frame:RegisterUnitEvent(event, ...) ~= false end }
+    assert(loadfile("modules/core/validate.lua"))("RaiderIO", ns)
+    assert(loadfile("modules/journeys/journeys.lua"))("RaiderIO", ns)
     local function event(name, ...)
         assert(registered[name], "unregistered " .. name)
         callbacks.OnEvent(nil, name, ...)
