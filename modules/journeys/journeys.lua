@@ -981,8 +981,8 @@ end
 ---@return boolean
 function journal.HeartbeatsEnabled()
     local config, catalog = ns.CLIENT_CONFIG, ns.CLIENT_JOURNEY_CATALOG
-    return type(config) == "table" and config.enableJourneyHeartbeats == true
-        and config.journeyObservationProtocol == SEMANTIC_OBSERVATION_PROTOCOL
+    return type(config) == "table" and config.enableJourneyMetadata == true and config.enableJourneys == true
+        and config.enableJourneyHeartbeats == true and config.journeyObservationProtocol == SEMANTIC_OBSERVATION_PROTOCOL
         and type(catalog) == "table" and catalog.observationProtocol == SEMANTIC_OBSERVATION_PROTOCOL
 end
 

@@ -88,10 +88,12 @@ local function journal(protocol, saved, overrides)
         callbacks.OnEvent(nil, name, ...)
     end
     event("PLAYER_LOGIN")
-    event("TIME_PLAYED_MSG", 4)
-    event("PLAYER_ENTERING_WORLD", true, false)
-    event("LOADING_SCREEN_DISABLED")
-    callbacks.OnUpdate(nil, 0.01)
+    if registered.PLAYER_ENTERING_WORLD then
+        event("TIME_PLAYED_MSG", 4)
+        event("PLAYER_ENTERING_WORLD", true, false)
+        event("LOADING_SCREEN_DISABLED")
+        callbacks.OnUpdate(nil, 0.01)
+    end
     local session = { sent = sent }
     function session.advance(seconds)
         now = now + seconds
@@ -212,7 +214,12 @@ session.advance(61)
 local rows = RaiderIO_Journeys.journals["Player-123-00000001"].heartbeats
 local gather, balance = rows[2], rows[3]
 assert(gather.gathers and not gather.copper and balance.copper == 0 and not balance.gathers)
-for _, config in ipairs({ { enableJourneyHeartbeats = false }, { journeyObservationProtocol = 1 } }) do
+for _, config in ipairs({
+    { enableJourneyMetadata = false },
+    { enableJourneys = false },
+    { enableJourneyHeartbeats = false },
+    { journeyObservationProtocol = 1 },
+}) do
     local disabled = journal(1, RaiderIO_Journeys, config)
     assert(#disabled.sent == 0 and not RaiderIO_JourneyExport:find('"heartbeats"'), "a stray opt-in cannot enable replay")
 end
