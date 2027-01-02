@@ -509,4 +509,11 @@ local later = journal(1, saved, 1792000000 + 183 + progress.CARRY_SECONDS + 1)
 beats = later.heartbeats()
 assert(beats[#beats].skills == nil, "a stale baseline is not continued")
 
+local older = journal(nil, saved)
+older.advance(61)
+for _, output in ipairs({ table.concat(older.queued), RaiderIO_JourneyExport }) do
+    assert(not output:find('"skills"') and not output:find('"reputation"'), "old readers cannot replay progress")
+    assert(output:find(beats[1].id, 1, true), "ordinary heartbeats still replay")
+end
+
 print("Journey progress: skill and reputation changes, collapsed lines, tiers, caps, protocol and reload passed")

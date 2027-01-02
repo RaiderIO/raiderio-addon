@@ -9,7 +9,7 @@ local SECRET = {}
 issecretvalue = function(value) return value == SECRET end
 local protocol = 1
 
-local function journal(heartbeats)
+local function journal(heartbeats, saved)
     local callbacks, registered = {}, {}
     local now = 1792000000
     local guid = "Player-123-00000001"
@@ -63,7 +63,7 @@ local function journal(heartbeats)
         },
         ClientBeacon = { Protocol = 8, QueueMessage = function() return true end, GetStatus = function() return { enabled = true, supported = true, width = 1 } end },
     }
-    RaiderIO_Journeys, RaiderIO_JourneyExport = nil, nil
+    RaiderIO_Journeys, RaiderIO_JourneyExport = saved, nil
     -- The shared helpers always load before the journeys files.
     ns.coreutil = ns.coreutil or { issecretvalue = function(value) return type(issecretvalue) == "function" and issecretvalue(value) or false end,
         GetGlobal = function(_, name) return _G[name] end,
@@ -320,5 +320,13 @@ session.logout()
 assert(session.rested() == "- -" and session.resting() == "- -", "no heartbeat carries it: " .. session.rested())
 assert(session.snapshot().restedExperience == nil and session.snapshot().resting == nil, "nor does the logout")
 protocol = 1
+
+session = journal()
+local withRest = RaiderIO_Journeys.journals["Player-123-00000001"].heartbeats[1]
+assert(withRest.context.rested)
+protocol = nil
+session = journal(true, RaiderIO_Journeys)
+assert(not RaiderIO_JourneyExport:find(withRest.id, 1, true), "older readers must not replay rested experience")
+assert(RaiderIO_JourneyExport:find('"heartbeats"'), "ordinary heartbeats still pass")
 
 print("Journey rested experience: heartbeat changes, empty and failed reads, logout snapshot and level cap passed")

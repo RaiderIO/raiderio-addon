@@ -365,7 +365,7 @@ local function Config()
         enableJourneyObservations = true, enableJourneyDolls = true, beaconConfigMarker = 4660,
         journeyMetadataScope = { id = SCOPE }, journeySourceInstallId = "source-install",
         journeyObservationProtocol = 2, journeyProgressProtocol = 1, journeyEncounterProtocol = 2,
-        journeyCloseCallProtocol = 2, journeyMemoryObservationProtocol = 1, journeyRestedProtocol = 1,
+        journeyCloseCallProtocol = 2, journeyMemoryObservationProtocol = 1, journeyRestedProtocol = 1, journeyGatheringProtocol = 1,
         journeyKillCounterProtocol = 1, journeyHistoryOriginProtocol = 1, journeyObservationPartsProtocol = 1,
         roamingThreatProtocol = 1, canonicalInstanceProtocol = 1,
     }

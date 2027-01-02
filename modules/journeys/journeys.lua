@@ -141,6 +141,8 @@ local ns = select(2, ...) ---@class ns @The addon namespace.
 ---@field public location? JourneyHeartbeatLocation
 ---@field public skills? table @Checked by `JourneyProgress.ValidHeartbeat`.
 ---@field public reputation? table @Checked by `JourneyProgress.ValidHeartbeat`.
+---@field public gathers? number[][] @Skill line, item and node for each gather.
+---@field public copper? number @Money in the bags.
 
 ---@class JourneySourceReceipt @The desktop's word on which source occurrences of one owner it has in full.
 ---@field public protocol number
@@ -975,11 +977,43 @@ function journal.AcknowledgeHeartbeats(saved, receipts)
     end
 end
 
+--- Export also runs before the current journal exists, so check the desktop and catalog here.
+---@return boolean
+function journal.HeartbeatsEnabled()
+    local config, catalog = ns.CLIENT_CONFIG, ns.CLIENT_JOURNEY_CATALOG
+    return type(config) == "table" and config.enableJourneyMetadata == true and config.enableJourneys == true
+        and config.enableJourneyHeartbeats == true and config.journeyObservationProtocol == SEMANTIC_OBSERVATION_PROTOCOL
+        and type(catalog) == "table" and catalog.observationProtocol == SEMANTIC_OBSERVATION_PROTOCOL
+end
+
+--- The desktop must opt in to both fields. Older readers reject the whole heartbeat.
+---@return boolean
+function journal.GatheringEnabled()
+    return journal.HeartbeatsEnabled() and ns.CLIENT_CONFIG.journeyGatheringProtocol == 1
+end
+
+--- Keep incompatible rows in the journal after a downgrade. A shortened copy could earn a receipt
+--- for the original ID and permanently lose the omitted data.
+---@param heartbeat JourneyHeartbeat
+---@return boolean
+function journal.CanSendHeartbeat(heartbeat)
+    if not journal.HeartbeatsEnabled() or type(heartbeat) ~= "table" or type(heartbeat.context) ~= "table" then
+        return false
+    end
+    -- Desktop admission also rejects a newer catalog, even for a plain world-leaving sample.
+    local revision = ns.CLIENT_JOURNEY_CATALOG.revision
+    if not Number(revision) or not Number(heartbeat.catalogRevision)
+        or heartbeat.catalogRevision < 1 or heartbeat.catalogRevision > revision then return false end
+    if (heartbeat.copper ~= nil or heartbeat.gathers ~= nil) and not journal.GatheringEnabled() then return false end
+    if (heartbeat.skills ~= nil or heartbeat.reputation ~= nil) and not journal.ProgressEnabled() then return false end
+    local context = heartbeat.context
+    return ns.CLIENT_CONFIG.journeyRestedProtocol == 1
+        or context.rested == nil and context.resting == nil and context.restedBonus == nil
+end
+
 ---@param instance JourneyInstance
 function journal.PumpHeartbeats(instance)
-    if not instance.semantic then return end
-    local config = ns.CLIENT_CONFIG
-    if type(config) ~= "table" or config.enableJourneyHeartbeats ~= true then return end
+    if not instance.semantic or not journal.HeartbeatsEnabled() then return end
     local entries = instance.state.heartbeats or {}
     instance.heartbeatCursor = instance.heartbeatCursor or 1
     if instance.heartbeatCursor > #entries then return end
@@ -988,7 +1022,7 @@ function journal.PumpHeartbeats(instance)
     local attempted = 0
     while instance.heartbeatCursor <= #entries do
         local heartbeat = entries[instance.heartbeatCursor]
-        if heartbeat.scopeId == instance.scopeId then
+        if heartbeat.scopeId == instance.scopeId and journal.CanSendHeartbeat(heartbeat) then
             local body = journal.HeartbeatEnvelope(heartbeat)
             if not body then return end
             local key = heartbeat.scopeId .. ":" .. heartbeat.id
@@ -1856,7 +1890,9 @@ function journal.Export(saved)
                 end
 
                 for _, heartbeat in ipairs(state.heartbeats or {}) do
-                    heartbeats[#heartbeats + 1] = heartbeat
+                    if journal.CanSendHeartbeat(heartbeat) then
+                        heartbeats[#heartbeats + 1] = heartbeat
+                    end
                 end
 
                 if type(state.checkpoints) == "table" then
@@ -3622,9 +3658,8 @@ end
 ---@param interval number @The least seconds since the last heartbeat.
 ---@return number? now @The precise time, when a heartbeat is due.
 function journal.HeartbeatDueAt(interval)
-    local config = ns.CLIENT_CONFIG
     if not current or not current.semantic or not inWorld or loadingScreen
-        or type(config) ~= "table" or config.enableJourneyHeartbeats ~= true
+        or not journal.HeartbeatsEnabled()
         or not journal.SourceCollectionAllowed(current) then
         return
     end
@@ -3671,8 +3706,11 @@ function journal.Heartbeat(now, context, rest, leaving)
     if not Number(instanceId) or instanceId < 1 then instanceId = nil end
     local location = ns.ClientBeacon and Read(ns.ClientBeacon.GetJourneyLocation, ns.ClientBeacon)
     local skills, reputation, progress = journal.HeartbeatProgress(context.occurredAt)
-    local gathers = journal.HeartbeatGathers()
-    local copper = journal.HeartbeatGold(context, leaving)
+    local gathers, copper
+    if journal.GatheringEnabled() then
+        gathers = journal.HeartbeatGathers()
+        copper = journal.HeartbeatGold(context, leaving)
+    end
     current.heartbeatSequence = (current.heartbeatSequence or 0) + 1
     sampleContext.rested, sampleContext.resting, sampleContext.restedBonus =
         journal.HeartbeatRested(rest, current.heartbeatSequence)
@@ -4958,7 +4996,7 @@ function journal.GatherSkill(spell)
     local observer = evidence.observer
     local skill = observer and observer:Profession(spell, "gathering")
     if skill and observer:Enabled("gatheringProfession") then return skill, true end
-    return skill or GatherSpells()[spell], false
+    if journal.GatheringEnabled() then return skill or GatherSpells()[spell], false end
 end
 
 ---@param spell number
@@ -4980,7 +5018,7 @@ end
 ---@param gather table
 ---@param item number
 function journal.CountGather(gather, item)
-    if gather.counted then return end
+    if gather.counted or not current.semantic or not journal.GatheringEnabled() then return end
     gather.counted = true
     local source = gather.source
     local node = gather.skill == 393 and CreatureID(source)
