@@ -1000,6 +1000,10 @@ function journal.CanSendHeartbeat(heartbeat)
     if not journal.HeartbeatsEnabled() or type(heartbeat) ~= "table" or type(heartbeat.context) ~= "table" then
         return false
     end
+    -- Desktop admission also rejects a newer catalog, even for a plain world-leaving sample.
+    local revision = ns.CLIENT_JOURNEY_CATALOG.revision
+    if not Number(revision) or not Number(heartbeat.catalogRevision)
+        or heartbeat.catalogRevision < 1 or heartbeat.catalogRevision > revision then return false end
     if (heartbeat.copper ~= nil or heartbeat.gathers ~= nil) and not journal.GatheringEnabled() then return false end
     if (heartbeat.skills ~= nil or heartbeat.reputation ~= nil) and not journal.ProgressEnabled() then return false end
     local context = heartbeat.context

@@ -7,7 +7,7 @@ local HERBALISM, MINING, SKINNING = 182, 186, 393
 local SILVERLEAF, SWIFTTHISTLE, COPPER_ORE, LIGHT_LEATHER = 765, 2452, 2770, 2318
 local SILVERLEAF_NODE, COPPER_VEIN, BOAR = 1617, 1731, 3098
 
-local function journal(protocol, saved, overrides)
+local function journal(protocol, saved, overrides, revision)
     local sent = {}
     local callbacks, registered = {}, {}
     local now = 1792000000
@@ -54,7 +54,7 @@ local function journal(protocol, saved, overrides)
         },
         -- As Forever's catalog: no gathering spells and no gathering capability, so a gather is never a fact.
         CLIENT_JOURNEY_CATALOG = {
-            format = 3, revision = 5, levelCap = 60, game = "wowforever", clientVersions = { "1.60.1" },
+            format = 3, revision = revision or 5, levelCap = 60, game = "wowforever", clientVersions = { "1.60.1" },
             observationProtocol = 2, loadingScreenProtocol = 1,
             rules = {
                 { key = "journal-started", source = "journal_started", values = { 0 }, kind = "started", once = "rule" },
@@ -240,6 +240,21 @@ session.advance(61)
 for _, output in ipairs({ table.concat(session.sent), RaiderIO_JourneyExport }) do
     assert(output:find(gather.id, 1, true) and output:find('"gathers":[[182,765,1617]]', 1, true))
     assert(output:find(balance.id, 1, true) and output:find('"copper":0', 1, true))
+end
+
+-- A plain sample from a newer catalog passes the older schema but fails desktop admission.
+GetMoney = nil
+session = journal(1)
+local future = RaiderIO_Journeys.journals["Player-123-00000001"].heartbeats[1]
+session = journal(nil, RaiderIO_Journeys, nil, 4)
+local compatible = RaiderIO_Journeys.journals["Player-123-00000001"].heartbeats[2]
+for _, output in ipairs({ table.concat(session.sent), RaiderIO_JourneyExport }) do
+    assert(not output:find(future.id, 1, true), "a newer catalog row must wait")
+    assert(output:find(compatible.id, 1, true), "the next compatible row must still pass")
+end
+session = journal(1, RaiderIO_Journeys)
+for _, output in ipairs({ table.concat(session.sent), RaiderIO_JourneyExport }) do
+    assert(output:find(future.id, 1, true) and output:find(compatible.id, 1, true), "restore both catalog revisions")
 end
 
 print("journeys-gathers: ok")
