@@ -3454,8 +3454,8 @@ end
 ---@return number? copper
 function journal.HeartbeatGold(context, leaving)
     if leaving then return end
-    local gold = context.goldCopper
-    if Number(gold) then return gold end
+    local copper = context.goldCopper
+    if Number(copper) then return copper end
 end
 
 -- Heartbeats share the beacon's envelope budget, and a gather samples one at once, so a sample seldom holds two.
