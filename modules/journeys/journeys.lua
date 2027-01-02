@@ -132,6 +132,8 @@ local ns = select(2, ...) ---@class ns @The addon namespace.
 ---@field public sequence number
 ---@field public catalogRevision number
 ---@field public context JourneyContext
+---@field public gathers? number[][] @Each gather since the last sample: its skill line, material and node.
+---@field public copper? number @The money in the bags. Absent on the sample taken as the character leaves the world.
 ---@field public groupType? number
 ---@field public groupSize? number
 ---@field public gapBefore? boolean
@@ -227,6 +229,7 @@ local ns = select(2, ...) ---@class ns @The addon namespace.
 ---@field public semantic boolean
 ---@field public historyOrigin boolean @Whether this instance attaches history origins. It implies `saved.source`.
 ---@field public parts boolean @Whether one source occurrence is written as numbered parts.
+---@field public gathers? number[][] @The gathers the next heartbeat sample carries.
 ---@field public activationTicketId? string @The source activation this instance was created under.
 ---@field public heartbeatCursor? number @The next heartbeat to send.
 ---@field public heartbeatSequence? number
@@ -3779,6 +3782,8 @@ local NO_SPELLS = {} ---@type table<number, number>
 
 ---@class JourneyGatherAttempt @A gathering cast whose loot may still arrive.
 ---@field public skill number @The profession's skill line.
+---@field public facts? boolean @Whether its materials may become facts.
+---@field public counted? boolean @Its node has been counted or found not to count.
 ---@field public at? number
 ---@field public target? string @The target's GUID when it began.
 ---@field public items table<number, true> @The items of the loot window that came from an appropriate source.
@@ -4980,7 +4985,9 @@ function journal.CountGather(gather, item)
     local source = gather.source
     local node = gather.skill == 393 and CreatureID(source)
         or type(source) == "string" and tonumber(source:match("^GameObject%-%d+%-%d+%-%d+%-%d+%-(%d+)%-"))
-    if not Number(node) or node < 1 or node > journal.MAX_GATHER_ID or item > journal.MAX_GATHER_ID then return end
+    -- A value no sample may carry is never queued: one would fail every later sample of the session.
+    if not Number(node) or node < 1 or node > journal.MAX_GATHER_ID or item > journal.MAX_GATHER_ID
+        or gather.skill < 1 or gather.skill > journal.MAX_GATHER_ID then return end
     local nodes = journal.gatheredNodes
     for index = 1, #nodes do
         if nodes[index] == source then return journal.SampleHeartbeat(journal.TRANSITION_HEARTBEAT_INTERVAL) end
